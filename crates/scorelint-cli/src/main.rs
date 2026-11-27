@@ -18,9 +18,12 @@ enum Format {
 }
 
 #[derive(Parser)]
-#[command(version, about = "Analyze musical content in MNX and MusicXML scores")]
+#[command(
+    version,
+    about = "Analyze musical content in MNX, MusicXML, and MuseScore 4.4+ scores"
+)]
 struct Args {
-    /// Scores to analyze (.mnx, .musicxml, or .xml).
+    /// Scores to analyze (.mnx, .musicxml, .xml, .mscz, or .mscx).
     #[arg(required = true, value_name = "SCORE")]
     scores: Vec<PathBuf>,
     /// Select a project configuration instead of searching parent directories.
@@ -54,17 +57,31 @@ struct Output {
     files: Vec<FileReport>,
 }
 
-fn parse(path: &std::path::Path, source: &str) -> Result<Score, String> {
+fn text(source: &[u8]) -> Result<&str, String> {
+    std::str::from_utf8(source).map_err(|_| "the file is not valid UTF-8".to_owned())
+}
+
+fn parse(path: &std::path::Path, source: &[u8]) -> Result<Score, String> {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
     match extension.as_str() {
-        "mnx" => scorelint_mnx::parse(source).map_err(|error| error.to_string()),
-        "musicxml" | "xml" => scorelint_musicxml::parse(source).map_err(|error| error.to_string()),
+        "mnx" => scorelint_mnx::parse(text(source)?).map_err(|error| error.to_string()),
+        "musicxml" | "xml" => {
+            scorelint_musicxml::parse(text(source)?).map_err(|error| error.to_string())
+        }
+        "mscx" => scorelint_musescore::parse_mscx(text(source)?).map_err(|error| error.to_string()),
+        "mscz" => {
+            let name = path.file_name().and_then(|name| name.to_str());
+            scorelint_musescore::parse_mscz(source, name).map_err(|error| error.to_string())
+        }
         "mxl" => Err("compressed .mxl is not supported; extract the MusicXML first".to_owned()),
-        _ => Err("unsupported file extension; expected .mnx, .musicxml, or .xml".to_owned()),
+        _ => Err(
+            "unsupported file extension; expected .mnx, .musicxml, .xml, .mscz, or .mscx"
+                .to_owned(),
+        ),
     }
 }
 
@@ -72,8 +89,8 @@ fn run(args: Args) -> Result<bool, String> {
     let mut files = Vec::new();
     let mut failed = false;
     for path in &args.scores {
-        let source = fs::read_to_string(path)
-            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let source =
+            fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
         let score = parse(path, &source).map_err(|error| format!("{}: {error}", path.display()))?;
         let config = configuration::load(path, args.config.as_deref(), !args.no_sidecar)?;
         let mut report =

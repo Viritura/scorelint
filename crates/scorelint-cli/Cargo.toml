@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Command-line score analysis for MNX and MusicXML."
+description = "Command-line score analysis for MNX, MusicXML, and MuseScore."
 
 [[bin]]
 name = "scorelint"
@@ -14,6 +14,7 @@ path = "src/main.rs"
 clap = { version = "4", features = ["derive"] }
 scorelint-core = { version = "0.1.0", path = "../scorelint-core" }
 scorelint-mnx = { version = "0.1.0", path = "../scorelint-mnx" }
+scorelint-musescore = { version = "0.1.0", path = "../scorelint-musescore" }
 scorelint-musicxml = { version = "0.1.0", path = "../scorelint-musicxml" }
 serde.workspace = true
 serde_json.workspace = true

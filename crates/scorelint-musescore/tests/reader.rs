@@ -1,0 +1,210 @@
+use scorelint_core::model::{EventKind, Fact, Score};
+use scorelint_core::pitch::Step;
+use scorelint_core::Time;
+use scorelint_musescore::{parse_mscx, parse_mscz, MuseScoreError};
+
+fn score(version: &str, instrument: &str, measures: &[&str]) -> String {
+    let measures: String = measures
+        .iter()
+        .map(|voice| format!("<Measure><voice>{voice}</voice></Measure>"))
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="{version}">
+  <Score>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"/></Staff>
+      <trackName>Test</trackName>
+      <Instrument id="test">{instrument}</Instrument>
+    </Part>
+    <Staff id="1">{measures}</Staff>
+  </Score>
+</museScore>"#
+    )
+}
+
+const START: &str = "<TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>";
+const REST: &str = "<Rest><durationType>measure</durationType><duration>4/4</duration></Rest>";
+
+fn chord(duration: &str, inner: &str) -> String {
+    format!("<Chord><durationType>{duration}</durationType>{inner}</Chord>")
+}
+
+fn note(pitch: u8, tpc: u8, inner: &str) -> String {
+    format!("<Note>{inner}<pitch>{pitch}</pitch><tpc>{tpc}</tpc></Note>")
+}
+
+fn parse(measures: &[&str]) -> Score {
+    parse_mscx(&score("4.70", "", measures)).unwrap()
+}
+
+#[test]
+fn accepts_only_musescore_4_4_and_newer() {
+    let old = parse_mscx(&score("4.20", "", &[REST]));
+    assert!(matches!(old, Err(MuseScoreError::UnsupportedVersion(_))));
+    assert!(parse_mscx(&score("4.4", "", &[REST])).is_ok());
+}
+
+#[test]
+fn spells_written_pitch_and_key_for_a_transposing_instrument() {
+    let clarinet = "<instrumentId>wind.reed.clarinet.bflat</instrumentId>\
+        <transposeDiatonic>-1</transposeDiatonic><transposeChromatic>-2</transposeChromatic>";
+    // Concert Bb3 (tpc 12) is written C4 (tpc2 14) in concert key Bb major.
+    let voice = format!(
+        "<KeySig><concertKey>-2</concertKey></KeySig>{START}{}",
+        chord(
+            "whole",
+            "<Note><pitch>58</pitch><tpc>12</tpc><tpc2>14</tpc2></Note>"
+        )
+    );
+    let parsed = parse_mscx(&score("4.70", clarinet, &[&voice])).unwrap();
+    let measure = &parsed.parts[0].measures[0];
+    assert_eq!(measure.written_key_fifths, Some(0));
+    let note = &measure.events[0].notes[0];
+    let written = note.written.unwrap();
+    assert_eq!(
+        (written.step, written.alter, written.octave),
+        (Step::C, 0, 4)
+    );
+    assert_eq!(note.sounding_midi, Some(58));
+}
+
+#[test]
+fn reads_tuplets_location_moves_ties_and_ottavas() {
+    let triplet = "<Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes>\
+        <baseNote>eighth</baseNote></Tuplet>";
+    let tie = "<Spanner type=\"Tie\"><Tie/><next><location><fractions>1/4</fractions>\
+        </location></next></Spanner>";
+    let ottava = "<Spanner type=\"Ottava\"><Ottava><subtype>8va</subtype></Ottava>\
+        <next><location><fractions>1/4</fractions></location></next></Spanner>";
+    let eighth = chord("eighth", &note(60, 14, ""));
+    let voice = format!(
+        "{START}{triplet}{eighth}{eighth}{eighth}<endTuplet/>\
+         <location><fractions>1/4</fractions></location>{}{ottava}{}",
+        chord("quarter", &note(62, 16, tie)),
+        chord("quarter", &note(62, 16, "")),
+    );
+    let parsed = parse(&[&voice]);
+    let events: Vec<_> = parsed.parts[0].measures[0]
+        .events
+        .iter()
+        .filter(|event| event.kind == EventKind::Notes)
+        .collect();
+    let starts: Vec<_> = events.iter().map(|event| event.start).collect();
+    let at = |n, d| Time::new(n, d);
+    assert_eq!(starts, [at(0, 1), at(1, 12), at(1, 6), at(1, 2), at(3, 4)]);
+    assert!(events[..3].iter().all(|event| event.in_tuplet));
+    assert_eq!(events[0].duration, at(1, 12));
+    assert!(events[3].notes[0].tied);
+    assert_eq!(events[3].notes[0].sounding_midi, Some(62));
+    assert_eq!(events[4].notes[0].sounding_midi, Some(74));
+    assert_eq!(events[4].notes[0].written.unwrap().octave, 4);
+}
+
+#[test]
+fn pairs_a_glissando_across_a_barline() {
+    let start = "<Spanner type=\"Glissando\"><Glissando/><next><location>\
+        <measures>1</measures><fractions>-3/4</fractions></location></next></Spanner>";
+    let end = "<Spanner type=\"Glissando\"><prev><location>\
+        <measures>-1</measures><fractions>3/4</fractions></location></prev></Spanner>";
+    let first = format!(
+        "{START}<Rest><durationType>half</durationType></Rest>\
+         <Rest><durationType>quarter</durationType></Rest>{}",
+        chord("quarter", &note(48, 14, start))
+    );
+    let second = format!(
+        "{}<Rest><durationType>half</durationType></Rest>\
+         <Rest><durationType>quarter</durationType></Rest>",
+        chord("quarter", &note(55, 15, end))
+    );
+    let parsed = parse(&[&first, &second]);
+    let glissandi = &parsed.parts[0].glissandi;
+    assert_eq!(glissandi.len(), 1);
+    assert_eq!((glissandi[0].start_midi, glissandi[0].end_midi), (48, 55));
+    assert_eq!(glissandi[0].target.measure_index, Some(1));
+    assert!(!parsed
+        .limitations
+        .iter()
+        .any(|limitation| limitation.fact == Fact::Glissandi));
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    !crc
+}
+
+/// A minimal stored (uncompressed) ZIP archive.
+fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut directory = Vec::new();
+    for (name, data) in entries {
+        let offset = u32::try_from(out.len()).unwrap();
+        let size = u32::try_from(data.len()).unwrap();
+        let name_len = u16::try_from(name.len()).unwrap();
+        let mut common = Vec::new();
+        common.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        common.extend_from_slice(&crc32(data).to_le_bytes());
+        common.extend_from_slice(&size.to_le_bytes());
+        common.extend_from_slice(&size.to_le_bytes());
+        common.extend_from_slice(&name_len.to_le_bytes());
+        common.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&common);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        directory.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        directory.extend_from_slice(&[20, 0]);
+        directory.extend_from_slice(&common);
+        directory.extend_from_slice(&[0; 10]);
+        directory.extend_from_slice(&offset.to_le_bytes());
+        directory.extend_from_slice(name.as_bytes());
+    }
+    let start = u32::try_from(out.len()).unwrap();
+    let count = u16::try_from(entries.len()).unwrap();
+    let length = u32::try_from(directory.len()).unwrap();
+    out.extend_from_slice(&directory);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&length.to_le_bytes());
+    out.extend_from_slice(&start.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn reads_the_main_score_from_a_compressed_archive() {
+    let excerpt = score("4.70", "", &[REST, REST]);
+    let other = score("4.70", "", &[REST, REST, REST]);
+    let main = score("4.70", "", &[REST]);
+    let archive = stored_zip(&[
+        ("META-INF/container.xml", b"<container/>"),
+        ("Excerpts/Part/Part.mscx", excerpt.as_bytes()),
+        ("other.mscx", other.as_bytes()),
+        ("piece.mscx", main.as_bytes()),
+    ]);
+    let parsed = parse_mscz(&archive, Some("piece.mscz")).unwrap();
+    assert_eq!(parsed.parts[0].measures.len(), 1);
+    let location = &parsed.parts[0].measures[0].events[0].location;
+    assert!(location.selector.starts_with("piece.mscx#/museScore/"));
+    assert_eq!(location.line, None);
+    assert_eq!(
+        parse_mscz(&archive, None).unwrap().parts[0].measures.len(),
+        3
+    );
+
+    let mut corrupt = archive.clone();
+    let data = archive
+        .windows(main.len())
+        .position(|window| window == main.as_bytes())
+        .unwrap();
+    corrupt[data + 100] ^= 1;
+    assert!(parse_mscz(&corrupt, Some("piece.mscz")).is_err());
+}

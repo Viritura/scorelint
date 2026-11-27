@@ -108,6 +108,45 @@ fn paired_formats_produce_equivalent_findings_and_real_source_locations() {
 }
 
 #[test]
+fn musescore_demo_matches_the_musicxml_findings() {
+    let mscx = fixture("orchestral-demo.mscx");
+    let xml = fixture("orchestral-demo.musicxml");
+    let output = run(&[
+        "--format",
+        "json",
+        mscx.to_str().unwrap(),
+        xml.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json = parsed(&output);
+    // MuseScore numbers parts itself, so part IDs are not compared.
+    let signatures = |file: &Value| {
+        file["report"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| {
+                (
+                    finding["ruleId"].as_str().unwrap().to_owned(),
+                    finding["location"]["measure"].as_str().unwrap().to_owned(),
+                    finding["message"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let report = &json["files"][0]["report"];
+    assert_eq!(report["sourceFormat"], "musescore");
+    let expected = signatures(&json["files"][1]);
+    assert_eq!(expected.len(), 14);
+    assert_eq!(signatures(&json["files"][0]), expected);
+    assert!(report["findings"][0]["location"]["line"].as_u64().unwrap() > 0);
+}
+
+#[test]
 fn config_layers_change_severity_and_allow_part_exceptions() {
     let directory = TempDir::new().unwrap();
     let score = copy_demo(&directory, "piece.mnx");
