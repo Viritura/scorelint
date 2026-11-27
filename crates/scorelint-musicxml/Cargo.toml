@@ -1,0 +1,17 @@
+[package]
+name = "scorelint-musicxml"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "MusicXML adapter for Scorelint."
+
+[dependencies]
+num-rational.workspace = true
+num-traits.workspace = true
+roxmltree = "0.20"
+scorelint-core = { version = "0.1.0", path = "../scorelint-core" }
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,113 @@
+{
+  "mnx": { "version": 1, "support": { "useBeams": true } },
+  "global": {
+    "measures": [
+      { "time": { "count": 4, "unit": 4 }, "key": { "fifths": 6 } },
+      {},
+      {},
+      {},
+      { "key": { "fifths": 0 } }
+    ]
+  },
+  "parts": [
+    {
+      "id": "PViola",
+      "name": "Viola",
+      "measures": [
+        {
+          "clefs": [{ "clef": { "sign": "F", "staffPosition": 2 } }],
+          "sequences": [{ "content": [
+            { "duration": { "base": "quarter" }, "notes": [{ "pitch": { "step": "F", "octave": 4 } }] },
+            { "duration": { "base": "quarter" }, "notes": [{ "pitch": { "step": "F", "alter": 1, "octave": 4 } }] },
+            { "duration": { "base": "quarter" }, "notes": [{ "pitch": { "step": "G", "octave": 4 } }] },
+            { "duration": { "base": "quarter" }, "notes": [{ "pitch": { "step": "G", "alter": 1, "octave": 4 } }] }
+          ] }]
+        },
+        {
+          "sequences": [{ "content": [
+            { "duration": { "base": "quarter" }, "notes": [
+              { "pitch": { "step": "C", "octave": 3 } },
+              { "pitch": { "step": "E", "octave": 6 } }
+            ] },
+            { "duration": { "base": "half" }, "rest": {} },
+            { "duration": { "base": "quarter" }, "notes": [{ "pitch": { "step": "B", "octave": 2 } }] }
+          ] }]
+        },
+        {
+          "sequences": [{ "content": [
+            { "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "C", "octave": 4 } }] },
+            { "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "D", "alter": -1, "octave": 4 } }] },
+            { "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "D", "octave": 4 } }] },
+            { "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "E", "alter": -1, "octave": 4 } }] },
+            { "duration": { "base": "quarter" }, "notes": [{ "pitch": { "step": "F", "octave": 4 } }] },
+            { "duration": { "base": "quarter" }, "notes": [{ "pitch": { "step": "G", "alter": 1, "octave": 4 } }] }
+          ] }]
+        },
+        {
+          "beams": [{ "events": ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"] }],
+          "sequences": [{ "content": [
+            { "id": "v1", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "F", "alter": 1, "octave": 4 } }] },
+            { "id": "v2", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "F", "alter": 1, "octave": 4 } }] },
+            { "id": "v3", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "F", "alter": 1, "octave": 4 } }] },
+            { "id": "v4", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "F", "alter": 1, "octave": 4 } }] },
+            { "id": "v5", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "F", "alter": 1, "octave": 4 } }] },
+            { "id": "v6", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "F", "alter": 1, "octave": 4 } }] },
+            { "id": "v7", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "F", "alter": 1, "octave": 4 } }] },
+            { "id": "v8", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "F", "alter": 1, "octave": 4 } }] }
+          ] }]
+        },
+        {
+          "sequences": [{ "content": [
+            { "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "E", "octave": 4 } }] },
+            { "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "D", "alter": 1, "octave": 4 } }] },
+            { "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "D", "octave": 4 } }] },
+            { "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "C", "alter": 1, "octave": 4 } }] },
+            { "duration": { "base": "half" }, "notes": [{ "pitch": { "step": "C", "octave": 4 } }] }
+          ] }]
+        }
+      ]
+    },
+    {
+      "id": "PTrombone",
+      "name": "Trombone",
+      "measures": [
+        {
+          "clefs": [{ "clef": { "sign": "F", "staffPosition": 2 } }],
+          "sequences": [{ "content": [
+            { "id": "t1", "duration": { "base": "quarter" }, "notes": [{ "pitch": { "step": "C", "octave": 3 } }],
+              "_x": { "viritura": { "glissandos": [{ "target": "t2", "style": "straight" }] } } },
+            { "id": "t2", "duration": { "base": "quarter" }, "notes": [{ "pitch": { "step": "G", "octave": 3 } }] },
+            { "duration": { "base": "half" }, "rest": {} }
+          ] }]
+        },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] }
+      ]
+    },
+    {
+      "id": "PCello",
+      "name": "Cello",
+      "measures": [
+        { "clefs": [{ "clef": { "sign": "C", "staffPosition": 0 } }], "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] }
+      ]
+    },
+    {
+      "id": "PBass",
+      "name": "Double Bass",
+      "transposition": { "interval": { "staffDistance": 7, "halfSteps": 12 } },
+      "measures": [
+        { "clefs": [{ "clef": { "sign": "C", "staffPosition": 2 } }], "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] },
+        { "sequences": [{ "content": [], "fullMeasure": { "visualDuration": { "base": "whole" } } }] }
+      ]
+    }
+  ]
+}

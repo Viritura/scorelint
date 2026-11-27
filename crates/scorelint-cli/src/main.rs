@@ -1,0 +1,138 @@
+mod configuration;
+mod external_rules;
+mod output;
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, ValueEnum};
+use scorelint_core::{analyze, CoverageStatus, Report, Score, Severity};
+use serde::Serialize;
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Format {
+    Text,
+    Json,
+    Sarif,
+}
+
+#[derive(Parser)]
+#[command(version, about = "Analyze musical content in MNX and MusicXML scores")]
+struct Args {
+    /// Scores to analyze (.mnx, .musicxml, or .xml).
+    #[arg(required = true, value_name = "SCORE")]
+    scores: Vec<PathBuf>,
+    /// Select a project configuration instead of searching parent directories.
+    #[arg(short, long, value_name = "JSON")]
+    config: Option<PathBuf>,
+    /// Ignore score-specific sidecars.
+    #[arg(long)]
+    no_sidecar: bool,
+    /// Execute configured external commands. Only use with trusted configuration.
+    #[arg(long)]
+    allow_plugins: bool,
+    /// Return a nonzero status when any enabled rule is partially or not checked.
+    #[arg(long)]
+    strict: bool,
+    /// Select the output representation.
+    #[arg(short, long, value_enum, default_value_t = Format::Text)]
+    format: Format,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileReport {
+    path: String,
+    report: Report,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Output {
+    schema_version: u32,
+    files: Vec<FileReport>,
+}
+
+fn parse(path: &std::path::Path, source: &str) -> Result<Score, String> {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "mnx" => scorelint_mnx::parse(source).map_err(|error| error.to_string()),
+        "musicxml" | "xml" => scorelint_musicxml::parse(source).map_err(|error| error.to_string()),
+        "mxl" => Err("compressed .mxl is not supported; extract the MusicXML first".to_owned()),
+        _ => Err("unsupported file extension; expected .mnx, .musicxml, or .xml".to_owned()),
+    }
+}
+
+fn run(args: Args) -> Result<bool, String> {
+    let mut files = Vec::new();
+    let mut failed = false;
+    for path in &args.scores {
+        let source = fs::read_to_string(path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let score = parse(path, &source).map_err(|error| format!("{}: {error}", path.display()))?;
+        let config = configuration::load(path, args.config.as_deref(), !args.no_sidecar)?;
+        let mut report =
+            analyze(&score, &config).map_err(|error| format!("{}: {error}", path.display()))?;
+        if args.allow_plugins {
+            external_rules::run(&score, &config, &mut report)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+        } else {
+            scorelint_core::plugin::mark_unavailable(
+                &score,
+                &config,
+                &mut report,
+                "External rules require explicit --allow-plugins trust",
+            );
+        }
+        scorelint_core::rules::apply_ignores(&score, &config, &mut report);
+        failed |= report
+            .findings
+            .iter()
+            .any(|finding| finding.severity == Severity::Error)
+            || (args.strict
+                && (!report.unmatched_ignores.is_empty()
+                    || report.coverage.iter().any(|entry| {
+                        matches!(
+                            entry.status,
+                            CoverageStatus::Partial | CoverageStatus::NotChecked
+                        )
+                    })));
+        files.push(FileReport {
+            path: path.to_string_lossy().into_owned(),
+            report,
+        });
+    }
+    let output = Output {
+        schema_version: 1,
+        files,
+    };
+    match args.format {
+        Format::Text => output::text(&output),
+        Format::Json => println!(
+            "{}",
+            serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
+        ),
+        Format::Sarif => println!(
+            "{}",
+            serde_json::to_string_pretty(&output::sarif(&output))
+                .map_err(|error| error.to_string())?
+        ),
+    }
+    Ok(failed)
+}
+
+fn main() -> ExitCode {
+    match run(Args::parse()) {
+        Ok(false) => ExitCode::SUCCESS,
+        Ok(true) => ExitCode::from(1),
+        Err(error) => {
+            eprintln!("scorelint: {error}");
+            ExitCode::from(2)
+        }
+    }
+}

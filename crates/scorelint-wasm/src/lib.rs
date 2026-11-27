@@ -1,0 +1,50 @@
+//! Browser-facing bindings for the shared Scorelint engine.
+
+use scorelint_core::{analyze as analyze_score, Config};
+use wasm_bindgen::prelude::*;
+
+/// Analyze a score and return the versioned report as JSON.
+pub fn analyze_json(source: &str, format: &str, config_json: &str) -> Result<String, String> {
+    let score = match format {
+        "mnx" => scorelint_mnx::parse(source).map_err(|error| error.to_string())?,
+        "musicxml" => scorelint_musicxml::parse(source).map_err(|error| error.to_string())?,
+        _ => return Err(format!("unsupported score format {format:?}")),
+    };
+    let config: Config = serde_json::from_str(config_json)
+        .map_err(|error| format!("invalid configuration: {error}"))?;
+    let mut report = analyze_score(&score, &config).map_err(|error| error.to_string())?;
+    scorelint_core::plugin::mark_unavailable(
+        &score,
+        &config,
+        &mut report,
+        "External rule executables are unavailable in WebAssembly",
+    );
+    serde_json::to_string(&report).map_err(|error| error.to_string())
+}
+
+#[wasm_bindgen(js_name = analyze)]
+pub fn analyze_wasm(source: &str, format: &str, config_json: &str) -> Result<String, JsValue> {
+    analyze_json(source, format, config_json).map_err(|error| JsValue::from_str(&error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scorelint_core::{CoverageStatus, Report};
+
+    #[test]
+    fn reports_disabled_external_execution_and_configuration_errors() {
+        let score = r#"{"mnx":{"version":1},"global":{"measures":[]},"parts":[]}"#;
+        let config = r#"{"plugins":{"custom/check":{"command":"untrusted"}}}"#;
+        let report: Report =
+            serde_json::from_str(&analyze_json(score, "mnx", config).unwrap()).unwrap();
+        let external = report
+            .coverage
+            .iter()
+            .find(|item| item.rule_id == "custom/check")
+            .unwrap();
+        assert_eq!(external.status, CoverageStatus::NotChecked);
+        assert!(analyze_json(score, "mnx", r#"{"rules":{"typo":"error"}}"#).is_err());
+        assert!(analyze_json(score, "unknown", "{}").is_err());
+    }
+}

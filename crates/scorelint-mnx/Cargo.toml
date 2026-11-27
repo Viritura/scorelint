@@ -1,0 +1,17 @@
+[package]
+name = "scorelint-mnx"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "MNX adapter for Scorelint."
+
+[dependencies]
+num-rational.workspace = true
+num-traits.workspace = true
+scorelint-core = { version = "0.1.0", path = "../scorelint-core" }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

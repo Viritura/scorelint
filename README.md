@@ -1,0 +1,215 @@
+# Scorelint
+
+Scorelint is an experimental, editor-independent linter for musical content. It
+normalizes MNX and partwise MusicXML into a shared model, applies the same Rust
+rules to either format, and emits findings with locations, assumptions,
+suggestions, and coverage. It is a proof of concept, not a substitute for a
+musician's judgment or a complete MNX or MusicXML validator.
+
+## Try the demo
+
+Requirements: Rust and Cargo 1.85 or newer. From this repository:
+
+```sh
+cargo run -p scorelint-cli -- fixtures/orchestral-demo.mnx
+cargo run -p scorelint-cli -- fixtures/orchestral-demo.musicxml
+cargo run -p scorelint-cli -- --format json fixtures/orchestral-demo.mnx
+cargo run -p scorelint-cli -- --format sarif fixtures/orchestral-demo.musicxml
+```
+
+The two original demo scores contain the same deliberate issues and produce
+the same 14 findings. They include viola bass clef, cello alto clef, double bass
+tenor clef, a difficult viola stop, a questionable trombone glissando, a range
+warning, a rest and beam crossing the middle of a bar, ascending and descending
+chromatic spellings, the F-natural/F-sharp versus E-sharp case, and an augmented
+second. These examples demonstrate heuristics, not universal prohibitions.
+
+Install the CLI locally with `cargo install --path crates/scorelint-cli --locked`.
+Pass one or more `.mnx`, `.musicxml`, or uncompressed `.xml` files to `scorelint`.
+No file is modified. Compressed `.mxl` and score-timewise MusicXML are not
+supported.
+
+The text output shows findings and incomplete checks. JSON has a top-level
+`schemaVersion` and `files` array, each with a path and a report. SARIF 2.1.0
+stores Scorelint coverage and limitations in run properties. Exit status is 0
+unless there is an error-severity finding, 1 for error findings or incomplete
+checks with `--strict`, and 2 for invalid input, configuration, or plugin errors.
+Warnings and informational findings alone do not fail a command.
+
+## Rules
+
+| Rule ID | Default | Proof-of-concept behavior |
+| --- | --- | --- |
+| `orchestral/clef` | warning | Configurable clef conventions for violin, viola, cello, and double bass. |
+| `orchestral/range` | info | Approximate sounding ranges for those strings and tenor trombone. |
+| `orchestral/string-stops` | info | Simplified adjacent-string assignment and hand-span model for simultaneous stops. |
+| `orchestral/trombone-glissando` | info | Approximate single-partial slide paths for tenor trombone, optionally including F attachment. |
+| `rhythm/strong-boundary` | info | Notes and rests crossing selected strong metric boundaries. |
+| `rhythm/beam-boundary` | info | Explicit primary beams crossing those boundaries. |
+| `spelling/chromatic-direction` | info | Local ascending-sharp and descending-flat advice, tempered by the written key. |
+| `spelling/accidental-churn` | info | Adjacent accidental changes where another spelling fits the key signature. |
+| `spelling/augmented-second` | info | Advisory review of melodic augmented seconds. |
+
+`checked`, `partial`, `notChecked`, and `disabled` are reported per rule.
+`checked` means the implemented subset was examined, not that every possible
+musical interpretation was proven. For example, only explicit primary beams are
+checked; tuplets, ambiguous meters, tied melodic passages, and chords can make
+other checks partial. A `--strict` run also fails for an unmatched ignore.
+
+Instrument names are inferred narrowly when an explicit sound ID is unavailable.
+Overrides are important for ambiguous names, scordatura, player abilities, and
+different orchestral conventions. Spelling suggestions are local, conservative
+proposals. They do not optimize an entire phrase or change the score.
+
+The strong-boundary check allows a note starting at the barline to fill the bar
+or end on a strong boundary, as well as a dotted half at the beginning of
+ordinary 4/4. It flags a half note at the start of 6/8, for example, because
+its duration hides the second dotted-quarter beat.
+
+## Configuration
+
+The CLI starts with built-in defaults, finds the nearest `scorelint.json` from
+the score's directory upward, then overlays `<complete-score-filename>.scorelint.json`.
+For example, `quartet.mnx` can have `quartet.mnx.scorelint.json`, and
+`quartet.musicxml` can have `quartet.musicxml.scorelint.json`.
+`--config path` selects the project layer instead of discovery; `--no-sidecar`
+disables the per-score layer. Later layers override individual rules and part
+properties; ignore lists are appended.
+
+```json
+{
+  "version": 1,
+  "rules": {
+    "orchestral/clef": "error",
+    "spelling/augmented-second": "off"
+  },
+  "parts": {
+    "PViola": {
+      "instrument": "strings.viola",
+      "allowedClefs": ["alto", "treble"],
+      "openStringsMidi": [48, 55, 62, 69],
+      "maxStoppedSpread": 4,
+      "range": { "minMidi": 48, "maxMidi": 88 },
+      "rules": { "orchestral/range": "warning" }
+    },
+    "PTrombone": { "tromboneFAttachment": true }
+  }
+}
+```
+
+Levels are `off`, `info`, `warning` (also `warn`), and `error`. Part keys are
+the part IDs in the source; an MNX part without an ID receives `part-1`,
+`part-2`, and so on. See [the configuration example](fixtures/custom.scorelint.json).
+Invalid settings and unknown rules are errors, not silently ignored.
+
+### Intentional exceptions
+
+An exact finding can be ignored without erasing its history. Copy its `ruleId`
+and `location.selector`, along with the report's `sourceSha256`, into a
+score-specific sidecar:
+
+```json
+{
+  "version": 1,
+  "ignore": [{
+    "rule": "orchestral/clef",
+    "selector": "/parts/0/measures/0/clefs/0",
+    "sourceSha256": "<64 hexadecimal characters from the report>",
+    "reason": "Intentional for this passage"
+  }]
+}
+```
+
+Replace the digest placeholder. Suppressed findings remain in `suppressed` and
+SARIF carries their justification. An ignore is bound to the exact source bytes:
+even a whitespace edit invalidates it. This conservative first version avoids
+suppressing a different finding after selectors move. Unmatched entries are
+reported in `unmatchedIgnores` and require review. Rule or per-part `off`
+settings are broader exceptions.
+
+### Why a JSON sidecar?
+
+The same configuration applies to MNX and MusicXML and is not embedded in either
+format. A `.lint.mnx` name might imply that the configuration is itself an MNX
+score, so this experiment uses the format-neutral `.scorelint.json` suffix.
+The eventual name and whether MNX should have an embedded reference remain open
+questions for discussion with the MNX community. A user can still explicitly
+pass any JSON filename with `--config`.
+
+## Extending rules
+
+Rust hosts can implement the `scorelint_core::Rule` trait and call
+`analyze_with_rules`. The CLI also supports a versioned JSON protocol for
+external rule executables, demonstrated by
+[the example plugin](crates/scorelint-example-plugin). Build it and put the
+resulting executable on `PATH`, then run:
+
+```sh
+cargo build -p scorelint-example-plugin
+cargo run -p scorelint-cli -- --allow-plugins --config fixtures/plugin.scorelint.json fixtures/orchestral-demo.mnx
+```
+
+**External rules are unsandboxed programs.** They can read files, access the
+network, and inherit the CLI's environment and permissions. They are never
+executed by default. `--allow-plugins` grants execution to every enabled command
+in the discovered project and sidecar configuration, so use it only after
+reviewing all those files and trusting their authors. A score alone never
+starts a plugin. The browser bridge does not execute external commands.
+The [protocol documentation](docs/plugin-protocol.md) specifies the request,
+response, limits, and error behavior. The protocol is experimental.
+
+## WebAssembly
+
+The same rules and adapters compile to `wasm32-unknown-unknown`.
+`scorelint_wasm::analyze(source, format, configJson)` returns report JSON or
+throws an error. Format is `mnx` or `musicxml`. External plugins are marked
+`notChecked` in this environment.
+
+To create JavaScript bindings, use the `wasm-bindgen-cli` version matching the
+`wasm-bindgen` version in `Cargo.lock`:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build -p scorelint-wasm --target wasm32-unknown-unknown
+wasm-bindgen target/wasm32-unknown-unknown/debug/scorelint_wasm.wasm --target web --out-dir target/wasm-web
+```
+
+For a Node smoke test, generate with `--target nodejs --out-dir target/wasm-node`
+instead and run `node scripts/wasm-smoke.cjs`. The repository does not yet
+publish a prebuilt WASM package or include a Viritura panel. See the
+[review UX design](docs/review-ux.md).
+
+## Limits
+
+The adapters do not validate the full input schemas. Unsupported or ambiguous
+material is reported when recognized, but not every possible MNX or MusicXML
+feature has been audited. MNX sounding pitch and MusicXML written pitch are
+normalized with their respective transposition conventions. MNX versions other
+than 1 are read using the version 1 subset and explicitly marked incomplete.
+Mid-part instrument
+changes, staff-specific or mid-measure MusicXML transpositions, microtones,
+harmonic sounding pitches, measure repeats, some multi-staff contexts, and
+ambiguous or cross-measure beams have limited support. Per-staff meters and
+complex meter changes are not evaluated.
+Pickup or open-meter measures are skipped by the metric-boundary rules until
+their beat alignment can be established safely.
+
+MusicXML `<glissando>` start/stop pairs and Viritura's MNX
+`_x.viritura.glissandos` target references are supported when their endpoints
+can be determined. Core MNX `slideIn` and `slideOut` markings are indeterminate
+and cannot be treated as targeted glissandi. MNX targeted glissandi are still
+under discussion in [w3c-cg/mnx#117](https://github.com/w3c-cg/mnx/issues/117).
+
+String stop and trombone models deliberately simplify real technique. They do
+not model all alternate fingerings, divisi, rolls, harmonics, valve changes, lip
+effects, or extended techniques. Redundant ties are not yet analyzed. Any
+finding may be intentional. Suggestions are semantic previews, not validated
+source patches or automatic fixes.
+
+## Development
+
+```sh
+cargo fmt --all -- --check
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```

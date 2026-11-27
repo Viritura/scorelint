@@ -1,0 +1,351 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::{json, Value};
+use tempfile::TempDir;
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("fixtures")
+        .join(name)
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_scorelint"))
+        .args(args)
+        .output()
+        .expect("scorelint must start")
+}
+
+fn parsed(output: &Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "{error}; stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
+}
+
+fn copy_demo(directory: &TempDir, name: &str) -> PathBuf {
+    let path = directory.path().join(name);
+    fs::copy(fixture("orchestral-demo.mnx"), &path).unwrap();
+    path
+}
+
+#[test]
+fn paired_formats_produce_equivalent_findings_and_real_source_locations() {
+    let mnx = fixture("orchestral-demo.mnx");
+    let xml = fixture("orchestral-demo.musicxml");
+    let output = run(&[
+        "--format",
+        "json",
+        mnx.to_str().unwrap(),
+        xml.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json = parsed(&output);
+    let reports = json["files"].as_array().unwrap();
+    assert_eq!(json["schemaVersion"], 1);
+    assert_eq!(reports.len(), 2);
+    let signatures = |file: &Value| {
+        file["report"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| {
+                (
+                    finding["ruleId"].as_str().unwrap().to_owned(),
+                    finding["location"]["partId"].as_str().unwrap().to_owned(),
+                    finding["location"]["measure"].as_str().unwrap().to_owned(),
+                    finding["message"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = signatures(&reports[0]);
+    assert_eq!(expected, signatures(&reports[1]));
+    assert_eq!(expected.len(), 14);
+    let mut counts = BTreeMap::new();
+    for (rule, _, _, _) in &expected {
+        *counts.entry(rule.as_str()).or_insert(0) += 1;
+    }
+    assert_eq!(counts["orchestral/clef"], 3);
+    assert_eq!(counts["orchestral/string-stops"], 1);
+    assert_eq!(counts["orchestral/trombone-glissando"], 1);
+    assert_eq!(counts["orchestral/range"], 1);
+    assert_eq!(counts["rhythm/strong-boundary"], 1);
+    assert_eq!(counts["rhythm/beam-boundary"], 1);
+    assert_eq!(counts["spelling/chromatic-direction"], 4);
+    assert_eq!(counts["spelling/accidental-churn"], 1);
+    assert_eq!(counts["spelling/augmented-second"], 1);
+    assert!(expected.iter().any(|entry| entry.3.contains("E#4")));
+    assert!(expected
+        .iter()
+        .any(|entry| entry.3.contains("descending") && entry.3.contains("Eb4")));
+    assert!(reports[0]["report"]["findings"][0]["location"]["selector"]
+        .as_str()
+        .unwrap()
+        .starts_with("/parts/"));
+    assert!(
+        reports[1]["report"]["findings"][0]["location"]["line"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert!(reports[0]["report"]["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["status"] == "partial"));
+}
+
+#[test]
+fn config_layers_change_severity_and_allow_part_exceptions() {
+    let directory = TempDir::new().unwrap();
+    let score = copy_demo(&directory, "piece.mnx");
+    fs::write(
+        directory.path().join("scorelint.json"),
+        r#"{"rules":{"orchestral/clef":"error"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        directory.path().join("piece.mnx.scorelint.json"),
+        r#"{"parts":{"PViola":{"rules":{"orchestral/clef":"off"}}}}"#,
+    )
+    .unwrap();
+    let score_path = score.to_str().unwrap();
+    let output = run(&["--format", "json", score_path]);
+    assert_eq!(output.status.code(), Some(1));
+    let data = parsed(&output);
+    let clefs: Vec<_> = data["files"][0]["report"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["ruleId"] == "orchestral/clef")
+        .collect();
+    assert_eq!(clefs.len(), 2);
+    assert!(
+        clefs
+            .iter()
+            .all(|finding| finding["severity"] == "error"
+                && finding["location"]["partId"] != "PViola")
+    );
+    let without_sidecar = parsed(&run(&["--format", "json", "--no-sidecar", score_path]));
+    assert_eq!(
+        without_sidecar["files"][0]["report"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["ruleId"] == "orchestral/clef")
+            .count(),
+        3
+    );
+    fs::write(
+        directory.path().join("scorelint.json"),
+        r#"{"rules":{"typo":"error"}}"#,
+    )
+    .unwrap();
+    let invalid = run(&[score_path]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("unknown rule"));
+}
+
+#[test]
+fn ignores_are_visible_revision_bound_and_exported_to_sarif() {
+    let directory = TempDir::new().unwrap();
+    let score = copy_demo(&directory, "piece #1.mnx");
+    let score_path = score.to_str().unwrap();
+    let baseline = parsed(&run(&["--format", "json", score_path]));
+    let report = &baseline["files"][0]["report"];
+    let selector = report["findings"][0]["location"]["selector"]
+        .as_str()
+        .unwrap();
+    let sidecar = directory.path().join("piece #1.mnx.scorelint.json");
+    fs::write(
+        sidecar,
+        serde_json::to_string(&json!({
+            "ignore": [{
+                "rule": "orchestral/clef",
+                "selector": selector,
+                "sourceSha256": report["sourceSha256"],
+                "reason": "Intentional for this example"
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let ignored = parsed(&run(&["--format", "json", score_path]));
+    assert_eq!(
+        ignored["files"][0]["report"]["findings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        13
+    );
+    assert_eq!(
+        ignored["files"][0]["report"]["suppressed"][0]["reason"],
+        "Intentional for this example"
+    );
+    assert!(ignored["files"][0]["report"]
+        .get("unmatchedIgnores")
+        .is_none());
+    let sarif = parsed(&run(&["--format", "sarif", score_path]));
+    assert_eq!(sarif["version"], "2.1.0");
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 14);
+    assert!(
+        results
+            .iter()
+            .any(|result| result["suppressions"][0]["justification"]
+                == "Intentional for this example")
+    );
+    let uri = results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        .as_str()
+        .unwrap();
+    assert!(uri.contains("%20") && uri.contains("%23"));
+
+    let source = fs::read_to_string(&score).unwrap();
+    fs::write(&score, format!("{source}\n")).unwrap();
+    let stale = parsed(&run(&["--format", "json", score_path]));
+    assert_eq!(
+        stale["files"][0]["report"]["findings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        14
+    );
+    assert_eq!(
+        stale["files"][0]["report"]["unmatchedIgnores"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+fn plugin_script(directory: &TempDir, response: &Value) -> (String, Vec<String>, PathBuf, PathBuf) {
+    let marker = directory.path().join("executed");
+    let response_path = directory.path().join("response.json");
+    fs::write(&response_path, serde_json::to_vec(response).unwrap()).unwrap();
+    #[cfg(windows)]
+    {
+        let script = directory.path().join("plugin.cmd");
+        fs::write(
+            &script,
+            format!(
+                "@echo off\r\nmore >nul\r\necho executed>\"{}\"\r\ntype \"{}\"\r\n",
+                marker.display(),
+                response_path.display()
+            ),
+        )
+        .unwrap();
+        (
+            std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_owned()),
+            vec![
+                "/D".to_owned(),
+                "/C".to_owned(),
+                script.to_string_lossy().into_owned(),
+            ],
+            marker,
+            response_path,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        fn quote(path: &Path) -> String {
+            format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+        }
+        let script = directory.path().join("plugin.sh");
+        fs::write(
+            &script,
+            format!(
+                "cat >/dev/null\nprintf executed > {}\ncat {}\n",
+                quote(&marker),
+                quote(&response_path)
+            ),
+        )
+        .unwrap();
+        (
+            "sh".to_owned(),
+            vec![script.to_string_lossy().into_owned()],
+            marker,
+            response_path,
+        )
+    }
+}
+
+#[test]
+fn external_rules_require_explicit_trust_and_apply_part_levels() {
+    let directory = TempDir::new().unwrap();
+    let score = copy_demo(&directory, "piece.mnx");
+    let finding = |part| {
+        json!({
+            "ruleId": "example/check", "severity": "info", "category": "example",
+            "message": "example finding", "location": {"selector": "/example", "partId": part}
+        })
+    };
+    let response = json!({
+        "apiVersion": 1, "findings": [finding("PViola"), finding("PTrombone")], "status": "checked"
+    });
+    let (command, args, marker, response_path) = plugin_script(&directory, &response);
+    fs::write(
+        directory.path().join("scorelint.json"),
+        serde_json::to_vec(&json!({
+            "plugins":{"example/check":{"command":command,"args":args}},
+            "rules":{"example/check":"error"},
+            "parts":{"PViola":{"rules":{"example/check":"off"}}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let score_path = score.to_str().unwrap();
+    let blocked = parsed(&run(&["--format", "json", score_path]));
+    assert!(!marker.exists());
+    assert!(blocked["files"][0]["report"]["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["ruleId"] == "example/check" && entry["status"] == "notChecked"));
+    let enabled = run(&["--allow-plugins", "--format", "json", score_path]);
+    assert_eq!(
+        enabled.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&enabled.stderr)
+    );
+    assert!(marker.exists());
+    let report = parsed(&enabled);
+    let plugin_findings: Vec<_> = report["files"][0]["report"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["ruleId"] == "example/check")
+        .collect();
+    assert_eq!(plugin_findings.len(), 1);
+    assert_eq!(plugin_findings[0]["location"]["partId"], "PTrombone");
+    assert_eq!(plugin_findings[0]["severity"], "error");
+    fs::write(
+        response_path,
+        br#"{"apiVersion":2,"findings":[],"status":"checked"}"#,
+    )
+    .unwrap();
+    let incompatible = run(&["--allow-plugins", score_path]);
+    assert_eq!(incompatible.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&incompatible.stderr).contains("incompatible protocol version"));
+}
+
+#[test]
+fn strict_mode_fails_when_checks_are_incomplete() {
+    let score = fixture("orchestral-demo.mnx");
+    let output = run(&["--strict", score.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Partial"));
+}

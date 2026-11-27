@@ -1,0 +1,191 @@
+mod clefs;
+mod range;
+mod rhythm;
+mod spelling;
+mod stops;
+mod trombone;
+
+use std::collections::BTreeSet;
+
+use thiserror::Error;
+
+use crate::config::{Config, ConfigError, Level};
+use crate::diagnostic::{Coverage, CoverageStatus, Finding, Report, SuppressedFinding};
+use crate::model::{Fact, Score};
+
+/// An in-process rule can be provided by any Rust host without a source adapter.
+pub trait Rule: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn default_level(&self) -> Level;
+    fn required_facts(&self) -> &'static [Fact];
+    fn check(&self, score: &Score, config: &Config) -> RuleResult;
+}
+
+#[derive(Default)]
+pub struct RuleResult {
+    pub findings: Vec<Finding>,
+    /// Number of relevant parts or passages actually evaluated.
+    pub examined: usize,
+    pub skipped: Vec<String>,
+}
+
+#[derive(Debug, Error)]
+pub enum AnalysisError {
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error("duplicate rule ID {0:?}")]
+    DuplicateRule(String),
+}
+
+pub fn builtin_rules() -> Vec<Box<dyn Rule>> {
+    vec![
+        Box::new(clefs::ClefRule),
+        Box::new(range::RangeRule),
+        Box::new(stops::StringStopsRule),
+        Box::new(trombone::TromboneGlissRule),
+        Box::new(rhythm::MidBarRule),
+        Box::new(rhythm::BeamRule),
+        Box::new(spelling::ChromaticRule),
+        Box::new(spelling::ChurnRule),
+        Box::new(spelling::AugmentedSecondRule),
+    ]
+}
+
+pub fn analyze(score: &Score, config: &Config) -> Result<Report, AnalysisError> {
+    let rules = builtin_rules();
+    let refs: Vec<&dyn Rule> = rules.iter().map(|rule| rule.as_ref()).collect();
+    analyze_with_rules(score, config, &refs)
+}
+
+pub fn analyze_with_rules(
+    score: &Score,
+    config: &Config,
+    rules: &[&dyn Rule],
+) -> Result<Report, AnalysisError> {
+    let mut ids = BTreeSet::new();
+    for rule in rules {
+        if !ids.insert(rule.id()) {
+            return Err(AnalysisError::DuplicateRule(rule.id().to_owned()));
+        }
+    }
+    config.validate(&ids.iter().copied().collect::<Vec<_>>())?;
+
+    let mut findings = Vec::new();
+    let mut coverage = Vec::new();
+    for rule in rules {
+        let any_enabled = if score.parts.is_empty() {
+            config.level(rule.id(), None, rule.default_level()) != Level::Off
+        } else {
+            score.parts.iter().any(|part| {
+                config.level(rule.id(), Some(&part.id), rule.default_level()) != Level::Off
+            })
+        };
+        if !any_enabled {
+            coverage.push(Coverage {
+                rule_id: rule.id().to_owned(),
+                status: CoverageStatus::Disabled,
+                reasons: Vec::new(),
+            });
+            continue;
+        }
+
+        let result = rule.check(score, config);
+        for mut finding in result.findings {
+            let level = config.level(
+                rule.id(),
+                finding.location.part_id.as_deref(),
+                rule.default_level(),
+            );
+            if let Some(severity) = level.severity() {
+                finding.rule_id = rule.id().to_owned();
+                finding.severity = severity;
+                findings.push(finding);
+            }
+        }
+        let mut reasons = result.skipped;
+        for limitation in &score.limitations {
+            if rule.required_facts().contains(&limitation.fact)
+                && config.level(
+                    rule.id(),
+                    limitation.part_id.as_deref(),
+                    rule.default_level(),
+                ) != Level::Off
+            {
+                reasons.push(limitation.message.clone());
+            }
+        }
+        reasons.sort();
+        reasons.dedup();
+        if result.examined == 0 && reasons.is_empty() {
+            reasons.push("No applicable material was available".to_owned());
+        }
+        let status = if reasons.is_empty() {
+            CoverageStatus::Checked
+        } else if result.examined == 0 {
+            CoverageStatus::NotChecked
+        } else {
+            CoverageStatus::Partial
+        };
+        coverage.push(Coverage {
+            rule_id: rule.id().to_owned(),
+            status,
+            reasons,
+        });
+    }
+
+    let mut report = Report {
+        schema_version: 1,
+        source_format: score.source_format.clone(),
+        source_sha256: score.source_sha256.clone(),
+        findings,
+        suppressed: Vec::new(),
+        unmatched_ignores: Vec::new(),
+        coverage,
+        limitations: score.limitations.clone(),
+    };
+    apply_ignores(score, config, &mut report);
+    Ok(report)
+}
+
+/// Keep ignored findings visible and report stale or unmatched entries.
+pub fn apply_ignores(score: &Score, config: &Config, report: &mut Report) {
+    let mut matched = vec![false; config.ignore.len()];
+    let matches = |finding: &Finding, entry: &crate::config::Ignore| {
+        finding.rule_id == entry.rule
+            && finding.location.selector == entry.selector
+            && score
+                .source_sha256
+                .as_ref()
+                .is_some_and(|digest| digest.eq_ignore_ascii_case(&entry.source_sha256))
+    };
+    for suppressed in &report.suppressed {
+        for (index, entry) in config.ignore.iter().enumerate() {
+            if matches(&suppressed.finding, entry) {
+                matched[index] = true;
+            }
+        }
+    }
+    report.findings.retain(|finding| {
+        let Some((index, entry)) = config
+            .ignore
+            .iter()
+            .enumerate()
+            .find(|(_, entry)| matches(finding, entry))
+        else {
+            return true;
+        };
+        matched[index] = true;
+        report.suppressed.push(SuppressedFinding {
+            finding: finding.clone(),
+            reason: entry.reason.clone(),
+        });
+        false
+    });
+    report.unmatched_ignores = config
+        .ignore
+        .iter()
+        .zip(matched)
+        .filter(|(_, matched)| !matched)
+        .map(|(entry, _)| entry.clone())
+        .collect();
+}

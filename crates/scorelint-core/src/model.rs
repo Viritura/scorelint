@@ -1,0 +1,227 @@
+use num_rational::Ratio;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::pitch::Pitch;
+
+/// Musical time as an exact fraction of a whole note.
+pub type Time = Ratio<i64>;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Score {
+    pub source_format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_sha256: Option<String>,
+    pub parts: Vec<Part>,
+    #[serde(default)]
+    pub limitations: Vec<Limitation>,
+}
+
+pub fn source_sha256(source: &str) -> String {
+    format!("{:x}", Sha256::digest(source.as_bytes()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Fact {
+    Instrument,
+    SoundingPitch,
+    WrittenPitch,
+    Key,
+    Meter,
+    Rhythm,
+    Ties,
+    Clef,
+    Beams,
+    Glissandi,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limitation {
+    pub fact: Fact,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<SourceLocation>,
+}
+
+/// The selector belongs to the source revision, not a persistent identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceLocation {
+    pub selector: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measure: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measure_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub staff: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<Time>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub element_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
+}
+
+impl SourceLocation {
+    pub fn new(selector: impl Into<String>) -> Self {
+        Self {
+            selector: selector.into(),
+            part_id: None,
+            measure: None,
+            measure_index: None,
+            staff: None,
+            voice: None,
+            offset: None,
+            element_id: None,
+            line: None,
+            column: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Instrument {
+    /// MusicXML sound ID, or a user-supplied identifier.
+    pub sound_id: String,
+    pub source: InstrumentSource,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InstrumentSource {
+    Explicit,
+    InferredFromName,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instrument: Option<Instrument>,
+    pub location: SourceLocation,
+    pub measures: Vec<Measure>,
+    #[serde(default)]
+    pub glissandi: Vec<Glissando>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Measure {
+    pub index: usize,
+    pub number: String,
+    /// Time signature inherited at the beginning of the measure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meter: Option<Meter>,
+    /// Written key signature, after transposition.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub written_key_fifths: Option<i16>,
+    pub events: Vec<Event>,
+    pub clefs: Vec<ClefChange>,
+    pub beams: Vec<BeamGroup>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Meter {
+    pub count: u32,
+    pub unit: u32,
+    /// Explicit additive groups in units of `unit`, if known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<u32>,
+}
+
+impl Meter {
+    pub fn length(&self) -> Time {
+        Time::new(i64::from(self.count), i64::from(self.unit))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    pub id: Option<String>,
+    pub location: SourceLocation,
+    pub staff: u32,
+    pub voice: String,
+    pub start: Time,
+    pub duration: Time,
+    pub kind: EventKind,
+    pub grace: bool,
+    pub in_tuplet: bool,
+    pub full_measure_rest: bool,
+    #[serde(default = "yes")]
+    pub rhythm_known: bool,
+    #[serde(default)]
+    pub arpeggiated: bool,
+    pub notes: Vec<Note>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EventKind {
+    Notes,
+    Rest,
+    Unpitched,
+    Space,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub id: Option<String>,
+    pub location: SourceLocation,
+    /// None when the format cannot supply a reliable spelling.
+    pub written: Option<Pitch>,
+    /// Chromatic sounding pitch as an integer MIDI note number.
+    pub sounding_midi: Option<i16>,
+    pub tied: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClefChange {
+    pub sign: String,
+    /// Staff position in half-line steps, with the middle line at zero.
+    pub staff_position: i32,
+    pub staff: u32,
+    pub start: Time,
+    pub location: SourceLocation,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BeamGroup {
+    pub staff: u32,
+    pub voice: String,
+    pub starts: Vec<Time>,
+    pub in_tuplet: bool,
+    pub location: SourceLocation,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Glissando {
+    pub start_midi: i16,
+    pub end_midi: i16,
+    pub location: SourceLocation,
+    pub target: SourceLocation,
+}

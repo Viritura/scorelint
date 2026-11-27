@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "plugins": {
+    "example/high-note": {
+      "command": "scorelint-example-plugin",
+      "options": { "thresholdMidi": 84 }
+    }
+  },
+  "rules": {
+    "example/high-note": "warning"
+  }
+}

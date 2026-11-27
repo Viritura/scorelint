@@ -1,0 +1,27 @@
+[package]
+name = "scorelint-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Command-line score analysis for MNX and MusicXML."
+
+[[bin]]
+name = "scorelint"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+scorelint-core = { version = "0.1.0", path = "../scorelint-core" }
+scorelint-mnx = { version = "0.1.0", path = "../scorelint-mnx" }
+scorelint-musicxml = { version = "0.1.0", path = "../scorelint-musicxml" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+wait-timeout = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

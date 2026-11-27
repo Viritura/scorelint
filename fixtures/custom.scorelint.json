@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "rules": {
+    "orchestral/clef": "error",
+    "spelling/augmented-second": "off"
+  },
+  "parts": {
+    "PViola": {
+      "allowedClefs": ["alto", "treble", "bass"],
+      "rules": { "orchestral/range": "warning" }
+    }
+  }
+}
