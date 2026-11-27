@@ -22,7 +22,7 @@ fn melodic_runs(measure: &Measure) -> Vec<Vec<&Note>> {
     }
     let mut runs = Vec::new();
     for events in voices.values_mut() {
-        events.sort_by(|a, b| a.start.cmp(&b.start));
+        events.sort_by_key(|event| event.start);
         let mut current = Vec::new();
         let mut previous_end = None;
         for event in events.iter().copied() {
