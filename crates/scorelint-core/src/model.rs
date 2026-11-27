@@ -19,7 +19,12 @@ pub struct Score {
 }
 
 pub fn source_sha256(source: &str) -> String {
-    format!("{:x}", Sha256::digest(source.as_bytes()))
+    source_sha256_bytes(source.as_bytes())
+}
+
+/// Hash of a binary source, such as a compressed archive.
+pub fn source_sha256_bytes(source: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(source))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
