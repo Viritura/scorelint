@@ -17,6 +17,16 @@ fn standard_strings(id: &str) -> Option<&'static [i16]> {
     }
 }
 
+/// Default first-to-fourth-finger span in semitones. On violin and viola one
+/// hand frame covers a perfect fourth, which makes adjacent-string octaves a
+/// standard stop; the larger cello and bass fingerboards cover less.
+fn standard_spread(id: Option<&str>) -> i16 {
+    match id {
+        Some("strings.violin" | "strings.viola") => 5,
+        _ => 4,
+    }
+}
+
 fn assignment_exists(pitches: &[i16], strings: &[i16], max_spread: i16) -> bool {
     fn visit(
         pitches: &[i16],
@@ -103,7 +113,9 @@ impl Rule for StringStopsRule {
                 result.examined += 1;
                 continue;
             };
-            let max_spread = settings.and_then(|p| p.max_stopped_spread).unwrap_or(4);
+            let max_spread = settings
+                .and_then(|p| p.max_stopped_spread)
+                .unwrap_or_else(|| standard_spread(identity.map(|(id, _)| id)));
             result.examined += 1;
             for event in part.measures.iter().flat_map(|m| &m.events) {
                 if event.kind != EventKind::Notes || event.notes.len() < 2 {
@@ -172,6 +184,14 @@ mod tests {
         assert!(assignment_exists(&[55, 62], &violin, 4));
         assert!(!assignment_exists(&[55, 100], &violin, 4));
         assert!(assignment_exists(&[55, 62, 69], &violin, 4));
+    }
+
+    #[test]
+    fn allows_adjacent_string_octaves_on_violin() {
+        let violin = [55, 62, 69, 76];
+        let spread = standard_spread(Some("strings.violin"));
+        assert!(assignment_exists(&[65, 77], &violin, spread));
+        assert!(!assignment_exists(&[65, 79], &violin, spread));
     }
 
     #[test]

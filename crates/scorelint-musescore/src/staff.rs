@@ -473,10 +473,16 @@ pub(crate) fn read(
             explicit_length,
         };
         if index == 0 && info.group == StaffGroup::Pitched {
+            // The part-level default clef takes effect at the first barline.
+            let mut location = info.clef_location.clone();
+            location.measure = Some(context.labels[0].clone());
+            location.measure_index = Some(0);
+            location.staff = Some(staff.local);
+            location.offset = Some(Time::from_integer(0));
             reader.emit_clef(
                 info.default_clef.clone(),
                 Time::from_integer(0),
-                info.clef_location.clone(),
+                location,
                 limits,
             );
         } else if index == 0 {

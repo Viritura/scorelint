@@ -1,10 +1,11 @@
 # Scorelint
 
 Scorelint is an experimental, editor-independent linter for musical content. It
-normalizes MNX and partwise MusicXML into a shared model, applies the same Rust
-rules to either format, and emits findings with locations, assumptions,
-suggestions, and coverage. It is a proof of concept, not a substitute for a
-musician's judgment or a complete MNX or MusicXML validator.
+normalizes MNX, partwise MusicXML, and MuseScore 4.4+ scores into a shared
+model, applies the same Rust rules to every format, and emits findings with
+locations, assumptions, suggestions, and coverage. It is a proof of concept,
+not a substitute for a musician's judgment or a complete MNX, MusicXML, or
+MuseScore validator.
 
 ## Try the demo
 
@@ -13,11 +14,12 @@ Requirements: Rust and Cargo 1.85 or newer. From this repository:
 ```sh
 cargo run -p scorelint-cli -- fixtures/orchestral-demo.mnx
 cargo run -p scorelint-cli -- fixtures/orchestral-demo.musicxml
+cargo run -p scorelint-cli -- fixtures/orchestral-demo.mscx
 cargo run -p scorelint-cli -- --format json fixtures/orchestral-demo.mnx
 cargo run -p scorelint-cli -- --format sarif fixtures/orchestral-demo.musicxml
 ```
 
-The two original demo scores contain the same deliberate issues and produce
+The three demo scores contain the same deliberate issues and produce
 the same 14 findings. They include viola bass clef, cello alto clef, double bass
 tenor clef, a difficult viola stop, a questionable trombone glissando, a range
 warning, a rest and beam crossing the middle of a bar, ascending and descending
@@ -25,9 +27,18 @@ chromatic spellings, the F-natural/F-sharp versus E-sharp case, and an augmented
 second. These examples demonstrate heuristics, not universal prohibitions.
 
 Install the CLI locally with `cargo install --path crates/scorelint-cli --locked`.
-Pass one or more `.mnx`, `.musicxml`, or uncompressed `.xml` files to `scorelint`.
-No file is modified. Compressed `.mxl` and score-timewise MusicXML are not
-supported.
+Pass one or more `.mnx`, `.musicxml`, uncompressed `.xml`, `.mscx`, or `.mscz`
+files to `scorelint`. No file is modified. Compressed `.mxl` and score-timewise
+MusicXML are not supported.
+
+### MuseScore files
+
+MuseScore scores are read directly rather than through a MusicXML export, so
+findings point at the MuseScore source and can later anchor fixes there. An
+`.mscz` is a ZIP archive; Scorelint reads its main root-level `.mscx` score and
+reports locations as `<entry>#<selector>` without line numbers. Only files saved
+by MuseScore 4.4 or newer are accepted. Older files are rejected: open and save
+them in a current MuseScore, which owns the migration of its own formats.
 
 ## Experimental Dorico reading
 
@@ -118,7 +129,7 @@ properties; ignore lists are appended.
       "instrument": "strings.viola",
       "allowedClefs": ["alto", "treble"],
       "openStringsMidi": [48, 55, 62, 69],
-      "maxStoppedSpread": 4,
+      "maxStoppedSpread": 5,
       "range": { "minMidi": 48, "maxMidi": 88 },
       "rules": { "orchestral/range": "warning" }
     },
@@ -129,7 +140,10 @@ properties; ignore lists are appended.
 
 Levels are `off`, `info`, `warning` (also `warn`), and `error`. Part keys are
 the part IDs in the source; an MNX part without an ID receives `part-1`,
-`part-2`, and so on. See [the configuration example](fixtures/custom.scorelint.json).
+`part-2`, and so on, and a MuseScore part with `id="3"` is `P3`.
+`maxStoppedSpread` is the largest distance in semitones between stopped
+positions in one hand frame; it defaults to 5 for violin and viola and 4 for
+cello and double bass. See [the configuration example](fixtures/custom.scorelint.json).
 Invalid settings and unknown rules are errors, not silently ignored.
 
 ### Intentional exceptions
@@ -159,8 +173,8 @@ settings are broader exceptions.
 
 ### Why a JSON sidecar?
 
-The same configuration applies to MNX and MusicXML and is not embedded in either
-format. A `.lint.mnx` name might imply that the configuration is itself an MNX
+The same configuration applies to every input format and is not embedded in any
+of them. A `.lint.mnx` name might imply that the configuration is itself an MNX
 score, so this experiment uses the format-neutral `.scorelint.json` suffix.
 The eventual name and whether MNX should have an embedded reference remain open
 questions for discussion with the MNX community. A user can still explicitly
@@ -192,8 +206,9 @@ response, limits, and error behavior. The protocol is experimental.
 
 The same rules and adapters compile to `wasm32-unknown-unknown`.
 `scorelint_wasm::analyze(source, format, configJson)` returns report JSON or
-throws an error. Format is `mnx` or `musicxml`. External plugins are marked
-`notChecked` in this environment.
+throws an error. Format is `mnx`, `musicxml`, or `musescore` (`.mscx` text).
+`analyzeMscz(bytes, fileName, configJson)` takes a `.mscz` as a `Uint8Array`.
+External plugins are marked `notChecked` in this environment.
 
 To create JavaScript bindings, use the `wasm-bindgen-cli` version matching the
 `wasm-bindgen` version in `Cargo.lock`:
@@ -224,9 +239,15 @@ complex meter changes are not evaluated.
 Pickup or open-meter measures are skipped by the metric-boundary rules until
 their beat alignment can be established safely.
 
-MusicXML `<glissando>` start/stop pairs and Viritura's MNX
-`_x.viritura.glissandos` target references are supported when their endpoints
-can be determined. Core MNX `slideIn` and `slideOut` markings are indeterminate
+The MuseScore reader does not re-derive automatic beaming, so only explicit beam
+modes are checked. Measure repeats, mid-measure signature changes, custom key
+signatures, microtonal tuning, and harmonics are reported as limitations.
+Instrument changes clear the part's instrument identity. Ottava lines adjust
+sounding pitch, and `tpc2` supplies the written spelling of transposing parts.
+
+MusicXML `<glissando>` start/stop pairs, MuseScore glissando spanners, and
+Viritura's MNX `_x.viritura.glissandos` target references are supported when
+their endpoints can be determined. Core MNX `slideIn` and `slideOut` markings are indeterminate
 and cannot be treated as targeted glissandi. MNX targeted glissandi are still
 under discussion in [w3c-cg/mnx#117](https://github.com/w3c-cg/mnx/issues/117).
 

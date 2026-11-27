@@ -437,6 +437,7 @@ version = "0.1.0"
 dependencies = [
  "scorelint-core",
  "scorelint-mnx",
+ "scorelint-musescore",
  "scorelint-musicxml",
  "serde_json",
  "wasm-bindgen",
