@@ -355,6 +355,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "scorelint-core",
+ "scorelint-dorico",
  "scorelint-mnx",
  "scorelint-musescore",
  "scorelint-musicxml",
@@ -373,6 +374,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "scorelint-dorico"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+ "num-rational",
+ "num-traits",
+ "scorelint-core",
  "thiserror",
 ]
 

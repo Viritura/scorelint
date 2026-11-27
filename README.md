@@ -29,6 +29,36 @@ Pass one or more `.mnx`, `.musicxml`, or uncompressed `.xml` files to `scorelint
 No file is modified. Compressed `.mxl` and score-timewise MusicXML are not
 supported.
 
+## Experimental Dorico reading
+
+`scorelint` also reads Dorico projects (`.dorico`) directly, without an export
+step:
+
+```sh
+cargo run -p scorelint-cli -- "project.dorico"
+```
+
+Dorico's `score.dtn` format is undocumented. This reader was built by
+reverse engineering projects saved by Dorico 4 to 6, checked against MusicXML
+round trips of the same music. It is read-only and can break with any Dorico
+release. It reads players and instruments, bar and key divisions, notes, grace
+notes, rests, chords, clefs, glissandi, and transposing instruments that move by
+major or perfect intervals.
+
+Some material is reported as a limitation instead:
+
+- Dorico derives notated rhythm, beaming, and most ties from stored
+  durations, so the rhythm and beam rules are only partially checked. Ties are
+  known only where a note crosses a barline.
+- Ossia, divisi, and extra staves are skipped.
+- Instruments that transpose by minor intervals, such as the clarinet in A, have
+  no written pitch or key.
+- Aggregate time signatures, atonal or custom keys, and layout-specific
+  respellings are not evaluated, and mid-bar key changes take effect from the
+  next bar.
+
+Dorico pitches are read as concert pitch.
+
 The text output shows findings and incomplete checks. JSON has a top-level
 `schemaVersion` and `files` array, each with a path and a report. SARIF 2.1.0
 stores Scorelint coverage and limitations in run properties. Exit status is 0
