@@ -41,6 +41,9 @@ struct Args {
     /// Select the output representation.
     #[arg(short, long, value_enum, default_value_t = Format::Text)]
     format: Format,
+    /// Print the parsed analysis model as JSON instead of analyzing it.
+    #[arg(long, hide = true)]
+    dump_model: bool,
 }
 
 #[derive(Serialize)]
@@ -93,6 +96,13 @@ fn run(args: Args) -> Result<bool, String> {
         let source =
             fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
         let score = parse(path, &source).map_err(|error| format!("{}: {error}", path.display()))?;
+        if args.dump_model {
+            println!(
+                "{}",
+                serde_json::to_string(&score).map_err(|error| error.to_string())?
+            );
+            continue;
+        }
         let config = configuration::load(path, args.config.as_deref(), !args.no_sidecar)?;
         let mut report =
             analyze(&score, &config).map_err(|error| format!("{}: {error}", path.display()))?;
