@@ -64,7 +64,7 @@ chord should be divided.
 
 | Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `instrument/transposition` | Compare the declared instrument and transposition against a chosen writing convention; recognize A and Bb clarinets as distinct and allow historical or ensemble overrides | INST, TRANS | check | prototype; presets pending |
+| `instrument/transposition` | Compare the declared instrument and transposition against a chosen writing convention; recognize A and Bb clarinets as distinct and allow historical or ensemble overrides | INST, TRANS | check | prototype with `orchestra` and `brass-band` presets |
 | `instrument/transposed-key` | Compare the displayed and concert keys for a known transposition and pitch view; allow disabling for polytonal works | INST, TRANS, KEY | check | prototype; view and exceptions need work |
 | `instrument/part-labeling` | Defer until a testable convention accounts for doubled parts and multi-instrument books such as Reed 1 | INST, NAME, PLAYER | deferred | deferred |
 | `instrument/change-consistency` | Compare clef and transposition with the configured convention for an explicitly associated instrument change, including changes represented across staves | INSTCHG, CLEF, TRANS | suggestion | P2 |
@@ -83,7 +83,7 @@ Unmapped instruments, reductions, choir parts, and patch names can be intentiona
 
 | Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `orchestral/clef` | Compare clefs and, when available, ottava usage with instrument and ensemble conventions; distinguish octave clefs from 8va or 8vb spans | INST, CLEF; OTTAVA for spans | check | clefs prototyped; ottavas and per-clef severity pending |
+| `orchestral/clef` | Compare clefs and, when available, ottava usage with instrument and ensemble conventions; distinguish octave clefs from 8va or 8vb spans | INST, CLEF; OTTAVA for spans | check | clefs and per-clef severity prototyped; ottavas pending |
 | `clef/choice` | Suggest a clef or ottava change, or a return to the usual clef, based on a passage's register and ledger-line burden | INST, CLEF, OTTAVA, PITCH, DUR | suggestion | P2 |
 | `clef/change-position` | Suggest placing a clef before a barline when only rests or empty space occur between the barline and the first affected note; otherwise place it immediately before that note | CLEF, DUR, VOICE | suggestion | P2 |
 
@@ -133,8 +133,8 @@ continue across barlines.
 
 | Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `voice/secondary-without-primary` | A secondary voice carries notes for several measures while the primary voice on that staff has none, which often means music was entered in the wrong voice | VOICE, DUR | suggestion | P1 |
-| `voice/stray-rest` | A secondary voice contains only visible rests in a measure, which is often left over from editing | VOICE, DUR, VISIBLE | suggestion | P1 |
+| `voice/secondary-without-primary` | A secondary voice carries notes for several measures while the primary voice on that staff has none, which often means music was entered in the wrong voice | VOICE, DUR | suggestion | prototype; voice order from MuseScore only |
+| `voice/stray-rest` | A secondary voice contains only visible rests in a measure, which is often left over from editing | VOICE, DUR, VISIBLE | suggestion | prototype |
 
 Voice roles come from the source format, not from opaque labels. MuseScore and
 Dorico number voices; MNX voice labels have no defined order, so these checks
@@ -144,13 +144,13 @@ are not evaluated for MNX until a source supplies an order.
 
 | Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `rhythm/strong-boundary` | A written note or rest crosses a configured strong beat; syncopation or other grouping may be intentional | METER, DUR | suggestion | prototype |
-| `rhythm/beam-boundary` | An explicit beam crosses a configured beat group; intentional beam overrides are allowed | METER, BEAM | suggestion | prototype |
+| `rhythm/strong-boundary` | A written note or rest crosses a configured strong beat; syncopation or other grouping may be intentional | METER, DUR | suggestion | prototype with `meterGroups` and `allowSyncopation` |
+| `rhythm/beam-boundary` | An explicit beam crosses a configured beat group; intentional beam overrides are allowed | METER, BEAM | suggestion | prototype with `meterGroups` |
 | `rhythm/rest-grouping` | A notated rest obscures beat structure under the selected grouping convention | METER, DUR | suggestion | P1 |
 | `rhythm/compound-grouping` | Written durations or beams conflict with a selected grouping, such as 3+3 in 6/8 | METER, DUR, BEAM | suggestion | P1 |
 | `rhythm/voice-fill` | Check measure completeness only where the source and measure explicitly require a fully represented voice; allow pickups, implicit rests, and other valid omissions | METER, DUR, VOICE | check | P2 |
 | `rhythm/full-measure-rest` | Suggest a whole-bar rest form where the selected notation convention requires one | METER, DUR | suggestion | P2 |
-| `rhythm/tie-pitch` | Compare notes at explicitly linked tie endpoints under the source's tie semantics; do not infer that a slur was intended | TIE, PITCH, SPELL | check | P1 |
+| `rhythm/tie-pitch` | Compare notes at explicitly linked tie endpoints under the source's tie semantics; do not infer that a slur was intended | TIE, PITCH, SPELL | check | prototype; MuseScore and MNX only |
 | `rhythm/tuplet-sanity` | Check a represented tuplet's ratio and contents only when its span and written values are available | TUPLET, DUR | check | P2 |
 | `rhythm/meter-grouping` | Compare beams in an additive meter with the declared or configured grouping, such as 2+2+3 in 7/8 | METER, BEAM | suggestion | P2 |
 
@@ -248,7 +248,8 @@ selected rule examples, not a fixed schema or a generic timeline framework:
 
 The prototype already has per-rule and per-part levels, findings with related
 locations and assumptions, and coverage statuses. Ensemble presets, per-clef
-severity, reliable source-specific availability, complete spans, and source
+severity, and rule options are prototyped. Reliable source-specific
+availability, complete spans, and source
 writers are not yet established.
 
 ## Initial version

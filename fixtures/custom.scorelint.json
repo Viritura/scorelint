@@ -2,7 +2,7 @@
   "version": 1,
   "rules": {
     "orchestral/clef": "error",
-    "spelling/augmented-second": "off"
+    "spelling/melodic-interval": "off"
   },
   "parts": {
     "PViola": {

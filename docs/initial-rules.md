@@ -116,7 +116,9 @@ from its size: three semitones read as a third, not a second.
 - **Finding:** F to G-sharp (augmented second), with A-flat as a suggestion
   when that respelling does not create an unusual interval with the next note.
 - **Non-finding:** F to F-sharp (augmented unison), F to B (augmented
-  fourth), and intervals listed in `allow`.
+  fourth), and intervals listed in `allow`. After a note is reported, the
+  interval that follows it is not reported again, so F, G-sharp, B-flat gives
+  one finding rather than two.
 - **Unavailable:** written spelling is unknown.
 
 Options: `allow` lists accepted interval names such as `"A2"` or `"d7"`.

@@ -20,11 +20,14 @@ cargo run -p scorelint-cli -- --format sarif fixtures/orchestral-demo.musicxml
 ```
 
 The three demo scores contain the same deliberate issues and produce
-the same 14 findings. They include viola bass clef, cello alto clef, double bass
-tenor clef, a difficult viola stop, a questionable trombone glissando, a range
-warning, a rest and beam crossing the middle of a bar, ascending and descending
-chromatic spellings, the F-natural/F-sharp versus E-sharp case, and an augmented
-second. These examples demonstrate heuristics, not universal prohibitions.
+the same 12 findings with the default `orchestra` preset. They include viola
+bass clef (an error), cello alto clef, double bass tenor clef, a range warning,
+a rest and beam crossing the middle of a bar, ascending and descending
+chromatic spellings, the F-natural/F-sharp versus E-sharp case, and an
+augmented second. The demos also contain a difficult viola stop and a
+questionable trombone glissando; those two rules are off by default and report
+them once enabled. These examples demonstrate heuristics, not universal
+prohibitions.
 
 Install the CLI locally with `cargo install --path crates/scorelint-cli --locked`.
 Pass one or more `.mnx`, `.musicxml`, uncompressed `.xml`, `.mscx`, or `.mscz`
@@ -79,25 +82,31 @@ Warnings and informational findings alone do not fail a command.
 
 ## Rules
 
-| Rule ID | Default | Proof-of-concept behavior |
-| --- | --- | --- |
-| `orchestral/clef` | warning | Configurable clef conventions for violin, viola, cello, and double bass. |
-| `orchestral/range` | info | Approximate sounding ranges for those strings and tenor trombone. |
-| `orchestral/string-stops` | info | Simplified adjacent-string assignment and hand-span model for simultaneous stops. |
-| `orchestral/trombone-glissando` | info | Approximate single-partial slide paths for tenor trombone, optionally including F attachment. |
-| `instrument/transposition` | warning | Part transpositions that differ from the standard orchestral transposition for the instrument. |
-| `instrument/transposed-key` | warning | Displayed key signatures that do not match the concert key transposed for the part, such as concert keys left on clarinet, horn, or trumpet staves. Only the MuseScore reader records the displayed key separately. |
-| `rhythm/strong-boundary` | info | Notes and rests crossing selected strong metric boundaries. |
-| `rhythm/beam-boundary` | info | Explicit primary beams crossing those boundaries. |
-| `spelling/chromatic-direction` | info | Local ascending-sharp and descending-flat advice, tempered by the written key. |
-| `spelling/accidental-churn` | info | Adjacent accidental changes where another spelling fits the key signature. |
-| `spelling/augmented-second` | info | Advisory review of melodic augmented seconds. |
+| Rule ID | Default | Options | Proof-of-concept behavior |
+| --- | --- | --- | --- |
+| `orchestral/clef` | warning | `instruments`, `clefs` | Clef policy per instrument from the preset. Each clef can be `off` (accepted) or carry its own level, such as viola bass clef as an error. |
+| `orchestral/range` | info | | Approximate sounding ranges for the strings and tenor trombone. |
+| `orchestral/string-stops` | off | | Simplified adjacent-string assignment and hand-span model for simultaneous stops. |
+| `orchestral/trombone-glissando` | off | | Approximate single-partial slide paths for tenor trombone, optionally including F attachment. |
+| `instrument/transposition` | warning | `instruments` | Part transpositions that differ from the preset's transpositions for the instrument. |
+| `instrument/transposed-key` | warning | | Displayed key signatures that do not match the concert key transposed for the part, such as concert keys left on clarinet, horn, or trumpet staves. Only the MuseScore reader records the displayed key separately. |
+| `rhythm/tie-pitch` | warning | `allowEnharmonic` | Ties between different pitches. Enharmonic ties such as G-sharp to A-flat are allowed by default. |
+| `rhythm/strong-boundary` | info | `meterGroups`, `allowSyncopation` | Notes and rests crossing strong metric boundaries. |
+| `rhythm/beam-boundary` | info | `meterGroups` | Explicit primary beams crossing those boundaries. |
+| `spelling/melodic-interval` | info | `allow` | Augmented and diminished melodic intervals, with a respelling that keeps both neighbouring intervals ordinary. `A1`, `A4`, and `d5` are allowed by default. |
+| `spelling/chromatic-direction` | info | `minLength` | Ascending-sharp and descending-flat advice for chromatic runs of at least `minLength` notes (default 4), tempered by the written key. |
+| `spelling/accidental-churn` | info | | Adjacent accidental changes on one letter where another spelling fits the key signature. |
+| `voice/secondary-without-primary` | info | `minMeasures` | A secondary voice holding notes while voice 1 is empty for `minMeasures` consecutive measures (default 2). Needs voice order, which only MuseScore records. |
+| `voice/stray-rest` | info | | Visible rests in a secondary voice that has no notes in the measure. |
 
 `checked`, `partial`, `notChecked`, and `disabled` are reported per rule.
 `checked` means the implemented subset was examined, not that every possible
 musical interpretation was proven. For example, only explicit primary beams are
 checked; tuplets, ambiguous meters, tied melodic passages, and chords can make
-other checks partial. A `--strict` run also fails for an unmatched ignore.
+other checks partial. Melodic spelling passages follow one voice on one staff
+and continue across a barline when the voice is continuous. `rhythm/tie-pitch`
+is not checked for MusicXML or Dorico, which pair ties by pitch. A `--strict`
+run also fails for an unmatched ignore.
 
 Instrument names are inferred narrowly when an explicit sound ID is unavailable.
 Overrides are important for ambiguous names, scordatura, player abilities, and
@@ -107,7 +116,9 @@ proposals. They do not optimize an entire phrase or change the score.
 The strong-boundary check allows a note starting at the barline to fill the bar
 or end on a strong boundary, as well as a dotted half at the beginning of
 ordinary 4/4. It flags a half note at the start of 6/8, for example, because
-its duration hides the second dotted-quarter beat.
+its duration hides the second dotted-quarter beat. With `allowSyncopation`
+(default true), a note that starts and ends on beats may cross a boundary, as
+in quarter, half, quarter in 4/4; rests are never exempt.
 
 ## Configuration
 
@@ -122,9 +133,11 @@ properties; ignore lists are appended.
 ```json
 {
   "version": 1,
+  "preset": "orchestra",
   "rules": {
     "orchestral/clef": "error",
-    "spelling/augmented-second": "off"
+    "spelling/melodic-interval": { "level": "info", "options": { "allow": ["A1", "A2", "A4", "d5"] } },
+    "rhythm/strong-boundary": { "options": { "meterGroups": { "7/8": [2, 2, 3] } } }
   },
   "parts": {
     "PViola": {
@@ -135,10 +148,28 @@ properties; ignore lists are appended.
       "range": { "minMidi": 48, "maxMidi": 88 },
       "rules": { "orchestral/range": "warning" }
     },
+    "PCello": {
+      "rules": { "orchestral/clef": { "options": { "clefs": { "alto": "error" } } } }
+    },
     "PTrombone": { "tromboneFAttachment": true }
   }
 }
 ```
+
+A rule setting is a level or an object with `level` and `options`. Options
+merge from defaults, then the preset, then the project and score layers, then
+part overrides. Each rule validates its options, so a misspelled option or an
+unknown clef name is a configuration error.
+
+`preset` selects ensemble conventions applied beneath your own settings:
+`orchestra` (the default), `brass-band` (treble-clef transposing brass), or
+`none`, which leaves only policy you configure. A preset supplies the clef
+policy for each instrument and the expected transpositions; it describes
+common notation practice, not performer ability.
+
+For `orchestral/clef`, a level on a listed clef wins over the rule level. The
+rule level applies to clefs the policy does not list. `allowedClefs` on a part
+is shorthand for setting those clefs to `off`.
 
 Levels are `off`, `info`, `warning` (also `warn`), and `error`. Part keys are
 the part IDs in the source; an MNX part without an ID receives `part-1`,
