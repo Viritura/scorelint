@@ -8,7 +8,7 @@ use num_traits::{CheckedAdd, CheckedMul, CheckedSub};
 use roxmltree::Node;
 use scorelint_core::model::{
     ClefChange, Event, EventKind, Fact, Glissando, Limitation, Measure, Meter, Note, Part,
-    SourceLocation,
+    SourceLocation, Transposition,
 };
 use scorelint_core::pitch::{Pitch, Step};
 use scorelint_core::Time;
@@ -47,6 +47,8 @@ struct State {
     meter: Option<Meter>,
     key: Option<i16>,
     sounding_shift: Option<i16>,
+    /// Part-wide transposition; None once it varies or cannot be represented.
+    transposition: Option<Transposition>,
     unknown_sounding: bool,
     unknown_written: bool,
     staff_meters: bool,
@@ -230,6 +232,7 @@ fn attributes(
     let transpositions: Vec<_> = children(node, "transpose").collect();
     if transpositions.len() > 1 {
         state.unknown_sounding = true;
+        state.transposition = None;
         state.limit(
             Fact::SoundingPitch,
             "Multiple simultaneous transpositions are not checked",
@@ -242,6 +245,7 @@ fn attributes(
             || after_music
         {
             state.unknown_sounding = true;
+            state.transposition = None;
             state.limit(
                 Fact::SoundingPitch,
                 "Staff-specific, doubled, or mid-measure transpositions are not checked",
@@ -250,15 +254,28 @@ fn attributes(
         }
         let chromatic = decimal(required(transpose, "chromatic")?)?;
         let octave = optional_integer(transpose, "octave-change", -8, 8)?.unwrap_or(0);
+        let diatonic = optional_integer(transpose, "diatonic", -28, 28)?;
         if *chromatic.denom() != 1 || !(-48..=48).contains(chromatic.numer()) {
             state.sounding_shift = None;
+            state.transposition = None;
             state.limit(
                 Fact::SoundingPitch,
                 "Fractional or unusually large transpositions are not checked",
                 at.clone(),
             );
         } else {
-            state.sounding_shift = Some(*chromatic.numer() as i16 + 12 * octave as i16);
+            let semitones = *chromatic.numer() as i16 + 12 * octave as i16;
+            state.sounding_shift = Some(semitones);
+            let interval = diatonic.map(|steps| Transposition {
+                diatonic: steps as i16 + 7 * octave as i16,
+                chromatic: semitones,
+            });
+            let opening = measure.index == 0 && !after_music;
+            if interval.is_none() || (!opening && interval != state.transposition) {
+                state.transposition = None;
+            } else if opening && state.transposition.is_some() {
+                state.transposition = interval;
+            }
         }
     }
     if child(node, "for-part").is_some() {
@@ -613,6 +630,7 @@ pub fn parse(
         meter: None,
         key: None,
         sounding_shift: Some(0),
+        transposition: (!instrument_change).then_some(Transposition::NONE),
         unknown_sounding: false,
         unknown_written: concert_score,
         staff_meters: false,
@@ -642,6 +660,7 @@ pub fn parse(
         } else {
             info.instrument.clone()
         },
+        transposition: None,
         location: part_location,
         measures: Vec::new(),
         glissandi: Vec::new(),
@@ -662,6 +681,7 @@ pub fn parse(
             } else {
                 state.key
             },
+            key_signatures: Vec::new(),
             events: Vec::new(),
             clefs: Vec::new(),
             beams: Vec::new(),
@@ -781,5 +801,6 @@ pub fn parse(
             start.location,
         );
     }
+    part.transposition = state.transposition;
     Ok((part, state.limitations))
 }

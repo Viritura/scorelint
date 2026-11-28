@@ -2,13 +2,15 @@
 //! Chords and rests are read by [`crate::voice`].
 
 use roxmltree::Node;
-use scorelint_core::model::{BeamGroup, ClefChange, Event, Fact, Meter, SourceLocation};
+use scorelint_core::model::{
+    BeamGroup, ClefChange, Event, Fact, KeySignature, Meter, SourceLocation,
+};
 use scorelint_core::Time;
 
 use crate::ottava::Ottavas;
 use crate::parts::{PartInfo, StaffGroup};
 use crate::spanners::Spanners;
-use crate::spelling::{clef, written_key, ClefKind, PreferSharpFlat};
+use crate::spelling::{clef, ClefKind};
 use crate::voice::{Env, Voice};
 use crate::xml::{child, children, flag, fraction, invalid, optional_integer, optional_text};
 use crate::{Context, Limits, Result};
@@ -31,6 +33,7 @@ pub(crate) struct Staff<'a, 'input> {
 pub(crate) struct StaffMeasure {
     pub(crate) meter: Option<Meter>,
     pub(crate) key: Option<i16>,
+    pub(crate) key_signatures: Vec<KeySignature>,
     pub(crate) events: Vec<Event>,
     pub(crate) clefs: Vec<ClefChange>,
     pub(crate) beams: Vec<BeamGroup>,
@@ -75,18 +78,23 @@ impl Scope<'_, '_> {
     }
 }
 
+/// A key signature as MuseScore displays it on one staff.
+#[derive(Clone, Copy)]
+struct ShownKey {
+    concert: Option<i16>,
+    written: i16,
+}
+
 /// Signatures and transposition in effect on a staff.
 struct State {
     meter: Option<Meter>,
-    concert_key: Option<i16>,
-    diatonic: i16,
+    key: Option<ShownKey>,
     chromatic: i16,
-    prefer: PreferSharpFlat,
     clef: Option<String>,
     /// The staff default clef was assumed and no explicit clef replaced it yet.
     default_clef: bool,
     pending_meter: Option<Option<Meter>>,
-    pending_key: Option<Option<i16>>,
+    pending_key: Option<Option<ShownKey>>,
     pending_clefs: Vec<(String, SourceLocation)>,
     instrument_changed: bool,
 }
@@ -139,11 +147,13 @@ fn meter(node: Node<'_, '_>, at: &SourceLocation, limits: &mut Limits) -> Result
     }))
 }
 
-fn concert_key(
+/// MuseScore shows `actualKey` when present and otherwise the concert key
+/// itself, untransposed, even on transposing staves.
+fn shown_key(
     node: Node<'_, '_>,
     at: &SourceLocation,
     limits: &mut Limits,
-) -> Result<Option<i16>> {
+) -> Result<Option<ShownKey>> {
     if flag(node, "custom") || optional_text(node, "mode").as_deref() == Some("none") {
         limits.add(
             Fact::Key,
@@ -152,11 +162,22 @@ fn concert_key(
         );
         return Ok(None);
     }
+    let actual = optional_integer(node, "actualKey", -7, 7)?.map(|key| key as i16);
     let key = match optional_integer(node, "concertKey", -7, 7)? {
-        Some(key) => Some(key),
-        None => optional_integer(node, "accidental", -7, 7)?,
+        Some(concert) => ShownKey {
+            concert: Some(concert as i16),
+            written: actual.unwrap_or(concert as i16),
+        },
+        // Legacy `accidental` stores the written key; MuseScore derives the
+        // concert key from it, which Scorelint does not guess.
+        None => ShownKey {
+            concert: None,
+            written: actual
+                .or(optional_integer(node, "accidental", -7, 7)?.map(|key| key as i16))
+                .unwrap_or(0),
+        },
     };
-    Ok(Some(key.unwrap_or(0) as i16))
+    Ok(Some(key))
 }
 
 impl State {
@@ -164,8 +185,7 @@ impl State {
         if group == StaffGroup::Percussion {
             return None;
         }
-        self.concert_key
-            .map(|key| written_key(key, self.diatonic, self.chromatic, self.prefer))
+        self.key.map(|key| key.written)
     }
 }
 
@@ -302,15 +322,25 @@ impl Reader<'_, '_, '_> {
         let Some(place) = self.signature(node, offset, &at, Fact::Key, limits) else {
             return Ok(());
         };
-        let value = concert_key(node, &at, limits)?;
+        let value = shown_key(node, &at, limits)?;
+        if let (Some(key), StaffGroup::Pitched) = (value, self.scope.staff.group()) {
+            self.out.key_signatures.push(KeySignature {
+                staff: self.scope.staff.local,
+                start: offset,
+                written_fifths: key.written,
+                concert_fifths: key.concert,
+                implicit: false,
+                location: at,
+            });
+        }
         match place {
             Placement::Start => {
-                self.state.concert_key = value;
+                self.state.key = value;
                 self.out.key = self.state.written_key(self.scope.staff.group());
             }
             Placement::End => self.state.pending_key = Some(value),
             Placement::Middle => {
-                self.state.concert_key = value;
+                self.state.key = value;
                 self.out.key = None;
             }
         }
@@ -332,8 +362,6 @@ impl Reader<'_, '_, '_> {
         if let Some(instrument) = child(node, "Instrument") {
             self.state.chromatic =
                 optional_integer(instrument, "transposeChromatic", -48, 48)?.unwrap_or(0) as i16;
-            self.state.diatonic =
-                optional_integer(instrument, "transposeDiatonic", -48, 48)?.unwrap_or(0) as i16;
         }
         Ok(())
     }
@@ -419,10 +447,11 @@ pub(crate) fn read(
             unit: 4,
             groups: Vec::new(),
         }),
-        concert_key: Some(0),
-        diatonic: staff.part.transpose_diatonic,
+        key: Some(ShownKey {
+            concert: Some(0),
+            written: 0,
+        }),
         chromatic: staff.part.transpose_chromatic,
-        prefer: staff.part.prefer,
         clef: None,
         default_clef: true,
         pending_meter: None,
@@ -448,7 +477,7 @@ pub(crate) fn read(
             state.meter = meter;
         }
         if let Some(key) = state.pending_key.take() {
-            state.concert_key = key;
+            state.key = key;
         }
         let explicit_length = node
             .attribute("len")
@@ -457,6 +486,7 @@ pub(crate) fn read(
         let out = StaffMeasure {
             meter: state.meter.clone(),
             key: state.written_key(staff.group()),
+            key_signatures: Vec::new(),
             events: Vec::new(),
             clefs: Vec::new(),
             beams: Vec::new(),
@@ -503,6 +533,28 @@ pub(crate) fn read(
         }
         reader.state.default_clef = false;
         let mut out = reader.out;
+        let opens_without_key = !out
+            .key_signatures
+            .iter()
+            .any(|key| key.start == Time::from_integer(0));
+        if index == 0 && info.group == StaffGroup::Pitched && opens_without_key {
+            let mut location = context.source.location(node, &selector, &staff.part.id);
+            location.measure = Some(context.labels[0].clone());
+            location.measure_index = Some(0);
+            location.staff = Some(staff.local);
+            location.offset = Some(Time::from_integer(0));
+            out.key_signatures.insert(
+                0,
+                KeySignature {
+                    staff: staff.local,
+                    start: Time::from_integer(0),
+                    written_fifths: 0,
+                    concert_fifths: Some(0),
+                    implicit: true,
+                    location,
+                },
+            );
+        }
         if let Some(length) = explicit_length {
             if out.meter.as_ref().map(Meter::length) != Some(length) {
                 out.meter = None;

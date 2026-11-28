@@ -4,7 +4,6 @@ use roxmltree::Node;
 use scorelint_core::instrument::infer_instrument;
 use scorelint_core::model::{Instrument, InstrumentSource, SourceLocation};
 
-use crate::spelling::PreferSharpFlat;
 use crate::xml::{child, children, optional_integer, optional_text, Source};
 use crate::Result;
 
@@ -29,7 +28,6 @@ pub(crate) struct PartInfo {
     /// Concert pitch minus written pitch, in semitones and diatonic steps.
     pub(crate) transpose_chromatic: i16,
     pub(crate) transpose_diatonic: i16,
-    pub(crate) prefer: PreferSharpFlat,
     pub(crate) location: SourceLocation,
     pub(crate) staves: Vec<StaffInfo>,
 }
@@ -139,12 +137,6 @@ pub(crate) fn read(score: Node<'_, '_>, source: &Source) -> Result<Vec<PartInfo>
         };
         let transpose_chromatic = transpose("transposeChromatic")?;
         let transpose_diatonic = transpose("transposeDiatonic")?;
-        let prefer = match optional_text(raw, "preferSharpFlat").as_deref() {
-            Some("sharps") => PreferSharpFlat::Sharps,
-            Some("flats") => PreferSharpFlat::Flats,
-            Some("none") => PreferSharpFlat::None,
-            _ => PreferSharpFlat::Auto,
-        };
         let instrument = match raw_instrument {
             Some(i) if !drumset => instrument(i, name.as_deref()),
             _ => None,
@@ -156,7 +148,6 @@ pub(crate) fn read(score: Node<'_, '_>, source: &Source) -> Result<Vec<PartInfo>
             instrument,
             transpose_chromatic,
             transpose_diatonic,
-            prefer,
             staves,
         });
     }

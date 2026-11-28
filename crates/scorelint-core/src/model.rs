@@ -118,10 +118,49 @@ pub struct Part {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instrument: Option<Instrument>,
+    /// Instrument transposition, when the part keeps one throughout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transposition: Option<Transposition>,
     pub location: SourceLocation,
     pub measures: Vec<Measure>,
     #[serde(default)]
     pub glissandi: Vec<Glissando>,
+}
+
+/// Concert pitch minus written pitch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Transposition {
+    pub diatonic: i16,
+    pub chromatic: i16,
+}
+
+impl Transposition {
+    pub const NONE: Self = Self {
+        diatonic: 0,
+        chromatic: 0,
+    };
+
+    /// Written key for a concert key, up to enharmonic equivalence.
+    pub fn written_key(self, concert_fifths: i16) -> i16 {
+        concert_fifths - 7 * self.chromatic + 12 * self.diatonic
+    }
+}
+
+/// A key signature as displayed on a staff, with the concert key when the
+/// source stores it separately.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeySignature {
+    pub staff: u32,
+    pub start: Time,
+    pub written_fifths: i16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub concert_fifths: Option<i16>,
+    /// True when no element exists and the format's default key applies.
+    #[serde(default)]
+    pub implicit: bool,
+    pub location: SourceLocation,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -135,6 +174,8 @@ pub struct Measure {
     /// Written key signature, after transposition.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub written_key_fifths: Option<i16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_signatures: Vec<KeySignature>,
     pub events: Vec<Event>,
     pub clefs: Vec<ClefChange>,
     pub beams: Vec<BeamGroup>,

@@ -534,6 +534,10 @@ fn parse_part(
         } else {
             instrument(raw, &path)?
         },
+        transposition: (!changes_instrument).then_some(scorelint_core::model::Transposition {
+            diatonic: -transposition.diatonic,
+            chromatic: -transposition.chromatic,
+        }),
         location: part_location,
         measures: Vec::new(),
         glissandi: Vec::new(),
@@ -610,6 +614,7 @@ fn parse_part(
                 global.meter.clone()
             },
             written_key_fifths: if changes_instrument { None } else { key },
+            key_signatures: Vec::new(),
             events: Vec::new(),
             clefs: clefs(
                 raw_measure,

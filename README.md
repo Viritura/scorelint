@@ -85,6 +85,8 @@ Warnings and informational findings alone do not fail a command.
 | `orchestral/range` | info | Approximate sounding ranges for those strings and tenor trombone. |
 | `orchestral/string-stops` | info | Simplified adjacent-string assignment and hand-span model for simultaneous stops. |
 | `orchestral/trombone-glissando` | info | Approximate single-partial slide paths for tenor trombone, optionally including F attachment. |
+| `instrument/transposition` | warning | Part transpositions that differ from the standard orchestral transposition for the instrument. |
+| `instrument/transposed-key` | warning | Displayed key signatures that do not match the concert key transposed for the part, such as concert keys left on clarinet, horn, or trumpet staves. Only the MuseScore reader records the displayed key separately. |
 | `rhythm/strong-boundary` | info | Notes and rests crossing selected strong metric boundaries. |
 | `rhythm/beam-boundary` | info | Explicit primary beams crossing those boundaries. |
 | `spelling/chromatic-direction` | info | Local ascending-sharp and descending-flat advice, tempered by the written key. |

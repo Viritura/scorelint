@@ -1,4 +1,4 @@
-use scorelint_core::model::{EventKind, Fact};
+use scorelint_core::model::{EventKind, Fact, Transposition};
 use scorelint_core::pitch::{Pitch, Step};
 use scorelint_core::Time;
 
@@ -50,6 +50,41 @@ fn handles_written_pitch_transposition_chords_and_multiple_voices() {
         "/score-partwise/part[1]/measure[1]/note[1]"
     );
     assert!(measure.events[0].location.line.is_some());
+    assert_eq!(
+        part.transposition,
+        Some(Transposition {
+            diatonic: -1,
+            chromatic: -2
+        })
+    );
+    let report = scorelint_core::analyze(&score, &Default::default()).unwrap();
+    assert!(!report
+        .findings
+        .iter()
+        .any(|finding| finding.rule_id == "instrument/transposition"));
+}
+
+#[test]
+fn reports_a_transposition_that_does_not_match_the_instrument() {
+    let input = r#"<score-partwise version="4.0">
+      <part-list><score-part id="P1"><part-name>Violin</part-name>
+        <score-instrument id="I1"><instrument-name>Violin</instrument-name>
+          <instrument-sound>strings.violin</instrument-sound>
+        </score-instrument>
+      </score-part></part-list>
+      <part id="P1"><measure number="1">
+        <attributes><divisions>1</divisions>
+          <transpose><diatonic>-1</diatonic><chromatic>-2</chromatic></transpose>
+        </attributes>
+        <note><rest/><duration>4</duration></note>
+      </measure></part>
+    </score-partwise>"#;
+    let score = scorelint_musicxml::parse(input).unwrap();
+    let report = scorelint_core::analyze(&score, &Default::default()).unwrap();
+    assert!(report
+        .findings
+        .iter()
+        .any(|finding| finding.rule_id == "instrument/transposition"));
 }
 
 #[test]

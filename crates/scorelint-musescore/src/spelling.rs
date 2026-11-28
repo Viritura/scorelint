@@ -32,44 +32,6 @@ pub(crate) fn pitch(tpc: i64, midi: i16) -> Option<Pitch> {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PreferSharpFlat {
-    Auto,
-    Sharps,
-    Flats,
-    None,
-}
-
-/// Written key of a transposing part, derived from the concert key the way
-/// MuseScore displays it: shift by the inverted instrument interval, then pick
-/// the enharmonic key within the part's preferred accidental range.
-pub(crate) fn written_key(
-    concert: i16,
-    diatonic: i16,
-    chromatic: i16,
-    prefer: PreferSharpFlat,
-) -> i16 {
-    if diatonic == 0 && chromatic == 0 {
-        return concert;
-    }
-    let octave_only = chromatic % 12 == 0 && diatonic % 7 == 0;
-    let (smallest, largest) = match prefer {
-        _ if octave_only => (-7, 7),
-        PreferSharpFlat::Auto => (-6, 6),
-        PreferSharpFlat::Sharps => (-4, 7),
-        PreferSharpFlat::Flats => (-7, 4),
-        PreferSharpFlat::None => (-7, 7),
-    };
-    let mut key = concert - chromatic * 7 + diatonic * 12;
-    while key < smallest {
-        key += 12;
-    }
-    while key > largest {
-        key -= 12;
-    }
-    key
-}
-
 pub(crate) enum ClefKind {
     /// Sign and staff position in half-line steps from the middle line.
     Pitched(&'static str, i32),
@@ -115,18 +77,5 @@ mod tests {
         assert_eq!(spelled(33, 61).as_deref(), Some("Bx3"));
         assert!(pitch(14, 61).is_none());
         assert!(pitch(41, 60).is_none());
-    }
-
-    #[test]
-    fn written_keys_follow_the_instrument_interval() {
-        // B-flat clarinet in concert F major reads in G major.
-        assert_eq!(written_key(-1, -1, -2, PreferSharpFlat::Auto), 1);
-        // Horn in F in concert E-flat major reads in B-flat major.
-        assert_eq!(written_key(-3, -4, -7, PreferSharpFlat::Auto), -2);
-        // Concert B major for B-flat clarinet is respelled from C-sharp to D-flat.
-        assert_eq!(written_key(5, -1, -2, PreferSharpFlat::Auto), -5);
-        assert_eq!(written_key(5, -1, -2, PreferSharpFlat::None), 7);
-        // Octave transpositions keep the concert key.
-        assert_eq!(written_key(6, -7, -12, PreferSharpFlat::Flats), 6);
     }
 }

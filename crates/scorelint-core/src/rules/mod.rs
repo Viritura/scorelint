@@ -1,4 +1,5 @@
 mod clefs;
+mod instrument;
 mod range;
 mod rhythm;
 mod spelling;
@@ -40,6 +41,8 @@ pub enum AnalysisError {
 pub fn builtin_rules() -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(clefs::ClefRule),
+        Box::new(instrument::TranspositionRule),
+        Box::new(instrument::TransposedKeyRule),
         Box::new(range::RangeRule),
         Box::new(stops::StringStopsRule),
         Box::new(trombone::TromboneGlissRule),

@@ -17,7 +17,9 @@ mod xml;
 use std::collections::BTreeSet;
 
 use roxmltree::{Document, Node};
-use scorelint_core::model::{Fact, Limitation, Measure, Part, Score, SourceLocation};
+use scorelint_core::model::{
+    Fact, Limitation, Measure, Part, Score, SourceLocation, Transposition,
+};
 use thiserror::Error;
 
 use parts::PartInfo;
@@ -206,6 +208,7 @@ fn parse_document(text: &str, source: &Source, hash: String) -> Result<Score> {
         let mut part = merge(info, read, &labels, &mut limits);
         if instrument_changed {
             part.instrument = None;
+            part.transposition = None;
         }
         parts.push(part);
     }
@@ -241,6 +244,7 @@ fn merge(
             number: number.clone(),
             meter: None,
             written_key_fifths: None,
+            key_signatures: Vec::new(),
             events: Vec::new(),
             clefs: Vec::new(),
             beams: Vec::new(),
@@ -262,6 +266,7 @@ fn merge(
                 }
             }
             measure.events.extend(read.events);
+            measure.key_signatures.extend(read.key_signatures);
             measure.clefs.extend(read.clefs);
             measure.beams.extend(read.beams);
         }
@@ -295,6 +300,10 @@ fn merge(
         id: info.id.clone(),
         name: info.name.clone(),
         instrument: info.instrument.clone(),
+        transposition: Some(Transposition {
+            diatonic: info.transpose_diatonic,
+            chromatic: info.transpose_chromatic,
+        }),
         location: info.location.clone(),
         measures,
         glissandi: Vec::new(),

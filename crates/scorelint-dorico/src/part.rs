@@ -480,6 +480,7 @@ pub(crate) fn build(
                 number: (index + 1).to_string(),
                 meter: bar.meter.clone(),
                 written_key_fifths: if input.info.unpitched { None } else { key },
+                key_signatures: Vec::new(),
                 events: Vec::new(),
                 clefs: Vec::new(),
                 beams: Vec::new(),
@@ -536,6 +537,13 @@ pub(crate) fn build(
             id: input.id.clone(),
             name: Some(input.name.clone()),
             instrument: input.info.instrument.clone(),
+            transposition: input.info.unrecognized_transposition.is_none().then(|| {
+                let written = input.info.transposition.unwrap_or(Interval::UNISON);
+                scorelint_core::model::Transposition {
+                    diatonic: -written.diatonic,
+                    chromatic: -written.chromatic,
+                }
+            }),
             location,
             measures,
             glissandi: Vec::new(),

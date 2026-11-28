@@ -45,19 +45,33 @@ fn accepts_only_musescore_4_4_and_newer() {
     assert!(parse_mscx(&score("4.4", "", &[REST])).is_ok());
 }
 
-#[test]
-fn spells_written_pitch_and_key_for_a_transposing_instrument() {
+fn clarinet_score(voice: &str) -> Score {
     let clarinet = "<instrumentId>wind.reed.clarinet.bflat</instrumentId>\
         <transposeDiatonic>-1</transposeDiatonic><transposeChromatic>-2</transposeChromatic>";
+    parse_mscx(&score("4.70", clarinet, &[voice])).unwrap()
+}
+
+fn rule_findings(score: &Score, rule: &str) -> Vec<String> {
+    scorelint_core::analyze(score, &Default::default())
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|finding| finding.rule_id == rule)
+        .map(|finding| finding.location.selector)
+        .collect()
+}
+
+#[test]
+fn spells_written_pitch_and_key_for_a_transposing_instrument() {
     // Concert Bb3 (tpc 12) is written C4 (tpc2 14) in concert key Bb major.
     let voice = format!(
-        "<KeySig><concertKey>-2</concertKey></KeySig>{START}{}",
+        "<KeySig><concertKey>-2</concertKey><actualKey>0</actualKey></KeySig>{START}{}",
         chord(
             "whole",
             "<Note><pitch>58</pitch><tpc>12</tpc><tpc2>14</tpc2></Note>"
         )
     );
-    let parsed = parse_mscx(&score("4.70", clarinet, &[&voice])).unwrap();
+    let parsed = clarinet_score(&voice);
     let measure = &parsed.parts[0].measures[0];
     assert_eq!(measure.written_key_fifths, Some(0));
     let note = &measure.events[0].notes[0];
@@ -67,6 +81,42 @@ fn spells_written_pitch_and_key_for_a_transposing_instrument() {
         (Step::C, 0, 4)
     );
     assert_eq!(note.sounding_midi, Some(58));
+    assert!(rule_findings(&parsed, "instrument/transposed-key").is_empty());
+    assert!(rule_findings(&parsed, "instrument/transposition").is_empty());
+}
+
+#[test]
+fn reports_concert_key_signatures_on_transposing_staves() {
+    // Without actualKey, MuseScore displays the concert key on the clarinet staff.
+    let concert_only = clarinet_score(&format!(
+        "<KeySig><concertKey>-2</concertKey></KeySig>{START}{REST}"
+    ));
+    assert_eq!(
+        concert_only.parts[0].measures[0].written_key_fifths,
+        Some(-2)
+    );
+    assert_eq!(
+        rule_findings(&concert_only, "instrument/transposed-key"),
+        ["/museScore/Score/Staff[1]/Measure[1]/voice[1]/KeySig[1]"]
+    );
+
+    // With no key signature at all, the staff shows concert C instead of D major.
+    let missing = clarinet_score(&format!("{START}{REST}"));
+    assert_eq!(
+        rule_findings(&missing, "instrument/transposed-key"),
+        ["/museScore/Score/Staff[1]/Measure[1]"]
+    );
+}
+
+#[test]
+fn reports_transpositions_that_do_not_match_the_instrument() {
+    let violin_in_b_flat = "<instrumentId>strings.violin</instrumentId>\
+        <transposeDiatonic>-1</transposeDiatonic><transposeChromatic>-2</transposeChromatic>";
+    let parsed = parse_mscx(&score("4.70", violin_in_b_flat, &[REST])).unwrap();
+    assert_eq!(
+        rule_findings(&parsed, "instrument/transposition"),
+        ["/museScore/Score/Part[1]"]
+    );
 }
 
 #[test]
