@@ -679,6 +679,18 @@ mod tests {
     }
 
     #[test]
+    fn a_leap_after_a_chromatic_approach_is_not_chromatic_motion() {
+        use Step::*;
+        // F, Gb, A: the augmented second may be modal, and the rising
+        // semitone into Gb says nothing about how it should leave.
+        let line = [p(F, 0, 3), p(G, -1, 3), p(A, 0, 3), p(B, -1, 3)];
+        assert_eq!(
+            confidences(super::INTERVAL, "{}", vec![quarters(0, 0, &line)]),
+            [Confidence::Medium]
+        );
+    }
+
+    #[test]
     fn agreeing_rules_corroborate_each_other() {
         use Step::*;
         let bar1 = quarters(0, 0, &[p(E, 0, 4), p(F, 1, 4), p(G, 0, 4), p(G, 1, 4)]);

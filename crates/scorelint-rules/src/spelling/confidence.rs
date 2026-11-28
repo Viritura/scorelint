@@ -99,16 +99,18 @@ pub(super) fn assess(run: &[Entry<'_>], index: usize, alternative: Pitch) -> Ass
     assessment
 }
 
-/// The direction of chromatic motion through a note, if any. A semitone to
-/// the next note is a resolution and decides. Otherwise a semitone approach
-/// counts only when the line continues the same way, because a turning
-/// point, such as a lower neighbor, is spelled by where it resolves.
+/// The direction of chromatic motion through a note, if any. The convention
+/// is about where an altered note goes, so a semitone to the next note
+/// decides. The approach counts only at the end of a passage: in D, C-sharp,
+/// B the falling approach does not make D-flat better, since D-flat to B
+/// would read as a diminished third.
 fn chromatic_motion(pitch: Pitch, previous: Option<Pitch>, next: Option<Pitch>) -> Option<i16> {
-    let out = next.map(|next| next.midi() - pitch.midi());
-    if let Some(step @ (-1 | 1)) = out {
-        return Some(step);
+    match next.map(|next| next.midi() - pitch.midi()) {
+        Some(step @ (-1 | 1)) => Some(step),
+        Some(_) => None,
+        None => {
+            let into = pitch.midi() - previous?.midi();
+            (into.abs() == 1).then_some(into)
+        }
     }
-    let into = pitch.midi() - previous?.midi();
-    let continues = out.is_none_or(|out| out.signum() == into.signum());
-    (into.abs() == 1 && continues).then_some(into)
 }
