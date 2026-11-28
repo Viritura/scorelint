@@ -491,19 +491,16 @@ fn note(
     let voice = optional_text(node, "voice")?.unwrap_or_else(|| "1".to_owned());
     let staff = optional_integer(node, "staff", 1, 128)?.unwrap_or(1) as u32;
     let grace = child(node, "grace").is_some();
-    let chord = child(node, "chord").is_some();
+    let chord_flag = child(node, "chord").is_some();
+    let chord = chord_flag && cursor.last_event.is_some();
     let duration = if grace {
         Time::from_integer(0)
     } else {
         duration(node, state.divisions)?
     };
-    let start = if chord {
-        let index = cursor
-            .last_event
-            .ok_or_else(|| invalid(node, "chord has no preceding note"))?;
-        measure.events[index].start
-    } else {
-        cursor.position
+    let start = match cursor.last_event {
+        Some(index) if chord => measure.events[index].start,
+        _ => cursor.position,
     };
     let mut at = location(node, selector, &part.id);
     at.measure = Some(measure.number.clone());
@@ -511,6 +508,14 @@ fn note(
     at.staff = Some(staff);
     at.voice = Some(voice.clone());
     at.offset = Some(start);
+    if chord_flag && !chord {
+        // Some exporters mark the first note of a measure as a chord member.
+        state.limit(
+            Fact::Rhythm,
+            "A chord note with no preceding note is read as a new note",
+            at.clone(),
+        );
+    }
     let rest = child(node, "rest");
     let raw_pitch = child(node, "pitch");
     let unpitched = child(node, "unpitched").is_some();

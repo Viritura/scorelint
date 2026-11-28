@@ -382,10 +382,10 @@ dependencies = [
 name = "scorelint-dorico"
 version = "0.1.0"
 dependencies = [
- "miniz_oxide",
  "num-rational",
  "num-traits",
  "scorelint-core",
+ "scorelint-zip",
  "thiserror",
 ]
 
@@ -414,12 +414,12 @@ dependencies = [
 name = "scorelint-musescore"
 version = "0.1.0"
 dependencies = [
- "miniz_oxide",
  "num-rational",
  "num-traits",
  "roxmltree",
  "scorelint-core",
  "scorelint-rules",
+ "scorelint-zip",
  "thiserror",
 ]
 
@@ -432,6 +432,7 @@ dependencies = [
  "roxmltree",
  "scorelint-core",
  "scorelint-rules",
+ "scorelint-zip",
  "thiserror",
 ]
 
@@ -455,6 +456,14 @@ dependencies = [
  "scorelint-rules",
  "serde_json",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "scorelint-zip"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+ "thiserror",
 ]
 
 [[package]]

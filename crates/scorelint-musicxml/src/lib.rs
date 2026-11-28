@@ -1,7 +1,10 @@
 //! Read partwise MusicXML into Scorelint's format-independent model.
 
+mod container;
 mod part;
 mod xml;
+
+pub use container::parse_mxl;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +13,7 @@ use scorelint_core::instrument::infer_instrument;
 use scorelint_core::model::{Instrument, InstrumentSource, Score};
 use thiserror::Error;
 
-use xml::{child, children, invalid, optional_text};
+use xml::{child, children, invalid, optional_label};
 
 #[derive(Debug, Error)]
 pub enum MusicXmlError {
@@ -22,6 +25,8 @@ pub enum MusicXmlError {
         column: usize,
         message: String,
     },
+    #[error("invalid compressed MusicXML: {0}")]
+    Archive(String),
 }
 
 type Result<T> = std::result::Result<T, MusicXmlError>;
@@ -41,18 +46,18 @@ fn part_info(root: roxmltree::Node<'_, '_>) -> Result<BTreeMap<String, PartInfo>
             .attribute("id")
             .filter(|s| !s.is_empty())
             .ok_or_else(|| invalid(raw, "score-part requires an id"))?;
-        let name = optional_text(raw, "part-name")?;
+        let name = optional_label(raw, "part-name");
         let instruments: Vec<_> = children(raw, "score-instrument").collect();
         let multiple_instruments = instruments.len() > 1;
         let instrument = if instruments.len() == 1 {
             let raw_instrument = instruments[0];
-            if let Some(sound) = optional_text(raw_instrument, "instrument-sound")? {
+            if let Some(sound) = optional_label(raw_instrument, "instrument-sound") {
                 Some(Instrument {
                     sound_id: sound,
                     source: InstrumentSource::Explicit,
                 })
             } else {
-                optional_text(raw_instrument, "instrument-name")?
+                optional_label(raw_instrument, "instrument-name")
                     .as_deref()
                     .and_then(infer_instrument)
                     .or_else(|| name.as_deref().and_then(infer_instrument))

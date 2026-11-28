@@ -282,3 +282,28 @@ fn overlapping_beams_are_not_paired_arbitrarily() {
         .iter()
         .any(|entry| entry.fact == Fact::Beams && entry.message.contains("Overlapping")));
 }
+
+#[test]
+fn tolerates_exporter_quirks_seen_in_real_files() {
+    // An empty instrument sound and a measure whose first note is marked as a
+    // chord member both occur in Dorico MusicXML exports.
+    let input = r#"<score-partwise>
+      <part-list><score-part id="p"><part-name>Viola</part-name>
+        <score-instrument id="p-i"><instrument-name>Viola</instrument-name><instrument-sound></instrument-sound></score-instrument>
+      </score-part></part-list>
+      <part id="p"><measure number="1">
+        <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+        <note><chord/><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>whole</type></note>
+        <note><chord/><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>whole</type></note>
+      </measure></part>
+    </score-partwise>"#;
+    let score = scorelint_musicxml::parse(input).unwrap();
+    let part = &score.parts[0];
+    assert_eq!(part.instrument.as_ref().unwrap().sound_id, "strings.viola");
+    assert_eq!(part.measures[0].events.len(), 1);
+    assert_eq!(part.measures[0].events[0].notes.len(), 2);
+    assert!(score
+        .limitations
+        .iter()
+        .any(|entry| entry.message.contains("no preceding note")));
+}

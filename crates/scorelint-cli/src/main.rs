@@ -24,7 +24,7 @@ enum Format {
     about = "Analyze musical content in MNX, MusicXML, MuseScore 4.4+, and Dorico scores"
 )]
 struct Args {
-    /// Scores to analyze (.mnx, .musicxml, .xml, .mscz, .mscx, or .dorico).
+    /// Scores to analyze (.mnx, .musicxml, .xml, .mxl, .mscz, .mscx, or .dorico).
     #[arg(required = true, value_name = "SCORE")]
     scores: Vec<PathBuf>,
     /// Select a project configuration instead of searching parent directories.
@@ -113,9 +113,9 @@ fn parse(path: &std::path::Path, source: &[u8]) -> Result<Score, String> {
             scorelint_musescore::parse_mscz(source, name).map_err(|error| error.to_string())
         }
         "dorico" => scorelint_dorico::parse_dorico(source).map_err(|error| error.to_string()),
-        "mxl" => Err("compressed .mxl is not supported; extract the MusicXML first".to_owned()),
+        "mxl" => scorelint_musicxml::parse_mxl(source).map_err(|error| error.to_string()),
         _ => Err(
-            "unsupported file extension; expected .mnx, .musicxml, .xml, .mscz, .mscx, or .dorico"
+            "unsupported file extension; expected .mnx, .musicxml, .xml, .mxl, .mscz, .mscx, or .dorico"
                 .to_owned(),
         ),
     }

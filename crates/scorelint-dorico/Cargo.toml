@@ -7,10 +7,10 @@ license.workspace = true
 description = "Experimental read-only Dorico project adapter for Scorelint."
 
 [dependencies]
-miniz_oxide = "0.9"
 num-rational.workspace = true
 num-traits.workspace = true
 scorelint-core = { version = "0.1.0", path = "../scorelint-core" }
+scorelint-zip = { version = "0.1.0", path = "../scorelint-zip" }
 thiserror.workspace = true
 
 [lints]

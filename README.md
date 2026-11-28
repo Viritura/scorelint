@@ -30,9 +30,10 @@ them once enabled. These examples demonstrate heuristics, not universal
 prohibitions.
 
 Install the CLI locally with `cargo install --path crates/scorelint-cli --locked`.
-Pass one or more `.mnx`, `.musicxml`, uncompressed `.xml`, `.mscx`, or `.mscz`
-files to `scorelint`. No file is modified. Compressed `.mxl` and score-timewise
-MusicXML are not supported.
+Pass one or more `.mnx`, `.musicxml`, uncompressed `.xml`, compressed `.mxl`,
+`.mscx`, `.mscz`, or `.dorico` files to `scorelint`. No file is modified. An
+`.mxl` is read through its `META-INF/container.xml`, which names the score.
+Score-timewise MusicXML is not supported.
 
 ### MuseScore files
 

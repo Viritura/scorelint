@@ -46,6 +46,16 @@ pub fn optional_text(node: Node<'_, '_>, name: &str) -> Result<Option<String>> {
     child(node, name).map(text).transpose()
 }
 
+/// Descriptive text such as a name or sound ID, where exporters write an
+/// empty element to mean that the value is unset.
+pub fn optional_label(node: Node<'_, '_>, name: &str) -> Option<String> {
+    child(node, name)
+        .and_then(|node| node.text())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
 pub fn integer(node: Node<'_, '_>, min: i64, max: i64) -> Result<i64> {
     let raw = text(node)?;
     let value = raw

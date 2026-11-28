@@ -6,6 +6,7 @@ members = [
   "crates/scorelint-musicxml",
   "crates/scorelint-musescore",
   "crates/scorelint-dorico",
+  "crates/scorelint-zip",
   "crates/scorelint-cli",
   "crates/scorelint-wasm",
   "crates/scorelint-example-plugin",
