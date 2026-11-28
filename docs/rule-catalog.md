@@ -99,9 +99,8 @@ Unmapped instruments, reductions, choir parts, and patch names can be intentiona
 | --- | --- | --- | --- | --- |
 | `orchestral/trombone-glissando` | Explore slide paths using a configured trombone, including F and bass triggers; report uncertainty when configuration is unknown | INST, GLISS, CONFIG | optional analysis | prototype supports tenor and optional F attachment only |
 
-Making these analyses optional is a proposal. Today the prototype's
-`orchestral/string-stops` and `orchestral/trombone-glissando` rules both run at
-the `info` level by default; this catalog does not change their behavior.
+The prototype's `orchestral/string-stops` and `orchestral/trombone-glissando`
+rules are opt-in analyses and are off by default.
 
 ## Harp, keyboards and percussion
 
@@ -116,7 +115,7 @@ the `info` level by default; this catalog does not change their behavior.
 
 | Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `spelling/horizontal-contour` | Suggest pitch-preserving spellings using melodic interval, chromatic direction, key, and accidental repetition; do not assume augmented intervals are always wrong | SPELL, KEY, VOICE | suggestion | three local prototypes; broader analysis pending |
+| `spelling/horizontal-contour` | Suggest pitch-preserving spellings using melodic interval, chromatic direction, key, and accidental repetition; do not assume augmented intervals are always wrong | SPELL, KEY, VOICE | suggestion | split into `spelling/melodic-interval`, `spelling/chromatic-direction`, and `spelling/accidental-churn` |
 | `spelling/redundant-accidental` | Suggest reviewing an explicit accidental that repeats known accidental state, without removing intentional courtesy marks | SPELL, KEY, ACC | suggestion | P2 |
 | `spelling/missing-courtesy` | Suggest a courtesy accidental only under a selected house style | SPELL, KEY, ACC, TIE | suggestion | P2 |
 | `spelling/double-accidental` | Suggest an alternative only with sufficient context; a double accidental may be harmonically intentional | SPELL, KEY | suggestion | P3 |
@@ -124,11 +123,22 @@ the `info` level by default; this catalog does not change their behavior.
 | `spelling/transposed-key-extreme` | Suggest a conventional enharmonic transposed key only when the selected ensemble profile supports it; allow historical and polytonal exceptions | KEY, TRANS | suggestion | P2 |
 | `spelling/harmonic-function` | Harmony-aware spelling such as leading-tone function | SPELL, KEY, HARMONY, XPART | deferred | substantial analysis |
 
-The existing spelling prototypes are `spelling/chromatic-direction`,
-`spelling/accidental-churn`, and `spelling/augmented-second`. A broader
-horizontal rule should cover more than augmented seconds without assuming
-harmonic function. For example, F-sharp to F-natural might be clearer as
-F-sharp to E-sharp in context, but that is a suggestion, not a universal rule.
+`spelling/melodic-interval` covers more than augmented seconds without assuming
+harmonic function: a minor third should look like a third, not a second. For
+example, F-sharp to F-natural might be clearer as F-sharp to E-sharp in
+context, but that is a suggestion, not a universal rule. Melodic passages
+continue across barlines.
+
+## Voices
+
+| Rule | Checks | Facts | Mode | Status |
+| --- | --- | --- | --- | --- |
+| `voice/secondary-without-primary` | A secondary voice carries notes for several measures while the primary voice on that staff has none, which often means music was entered in the wrong voice | VOICE, DUR | suggestion | P1 |
+| `voice/stray-rest` | A secondary voice contains only visible rests in a measure, which is often left over from editing | VOICE, DUR, VISIBLE | suggestion | P1 |
+
+Voice roles come from the source format, not from opaque labels. MuseScore and
+Dorico number voices; MNX voice labels have no defined order, so these checks
+are not evaluated for MNX until a source supplies an order.
 
 ## Rhythm and notation
 
@@ -176,9 +186,10 @@ query layer.
 | TRANS | Transposition and pitch view in effect over time | partial; part-level transposition only |
 | SPELL | Written step, alteration, and octave per note | partial; can be unavailable |
 | BEAM | Beam groups | partial (missing for MuseScore) |
-| VOICE | Voice and staff membership | partial; source-dependent |
+| VOICE | Voice and staff membership, and a primary or secondary role where the source defines one | partial; source-dependent |
+| VISIBLE | Whether a rest or note is shown | MuseScore only |
 | GLISS | Notated glissando endpoints and line appearance | endpoints only; playback settings out of scope |
-| TIE | Tie start and target | flag only, no target |
+| TIE | Tie start and target | MNX and MuseScore link endpoints |
 | TUPLET | Tuplet ratio and span | flag only |
 | NAME | Part and instrument names | partial |
 | STAVES | Staves per part | partial |
@@ -240,10 +251,44 @@ locations and assumptions, and coverage statuses. Ensemble presets, per-clef
 severity, reliable source-specific availability, complete spans, and source
 writers are not yet established.
 
-## Next step
+## Initial version
 
-Choose a small first batch spanning clef policy, rhythmic grouping, melodic
-spelling, and slur/tie relationships. Specify a finding, an intentional
-exception, and an unavailable-data case for each. Compare the facts those cases
-actually need across the readers before designing the query layer. Defer
-subjective playability, broader performance judgments, and playback lint.
+The first version targets proofreading: rules that find observable, usually
+unintended patterns with low noise. Each rule's cases are specified in
+[the initial rule cases](initial-rules.md).
+
+| Area | Rules | Mode |
+| --- | --- | --- |
+| Structure | `rhythm/tie-pitch` | check |
+| Instrument | `orchestral/clef`, `instrument/transposition`, `instrument/transposed-key`, `orchestral/range` | check |
+| Notation | `rhythm/strong-boundary`, `rhythm/beam-boundary` | suggestion |
+| Spelling | `spelling/melodic-interval`, `spelling/chromatic-direction`, `spelling/accidental-churn` | suggestion |
+| Voices | `voice/secondary-without-primary`, `voice/stray-rest` | suggestion |
+
+`spelling/melodic-interval` replaces the augmented-second prototype: it asks
+whether a melodic interval is spelled as the number of staff steps a reader
+expects, not whether one interval type is forbidden.
+
+Later candidates remain in this catalog: slur, ottava, and hairpin endpoint
+completeness; `rhythm/voice-fill`; `rhythm/tuplet-sanity`;
+`slur/tie-interaction`; and clef choice. String stops and trombone glissandi
+are kept as opt-in analyses and are off by default. Duplicate unisons are not
+linted, because doubling is usually intentional.
+
+### Customization
+
+Rule behavior is shaped by four separate settings:
+
+- **Policy:** what a convention allows, such as the clefs a double bass part
+  may use. Presets supply policies for an ensemble type.
+- **Sensitivity:** rule-specific thresholds, such as the length of a chromatic
+  run or the number of measures a voice pattern must last.
+- **Severity:** `off`, `info`, `warning`, or `error`. Severity changes how a
+  finding is reported, not whether a pattern is detected.
+- **Scope:** layers from built-in defaults, an ensemble preset, project and
+  score configuration, and part overrides. Later layers win.
+
+Options are typed and validated per rule; an unknown option is a configuration
+error. A preset describes notation conventions for an ensemble, not performer
+ability or musical intent. Unknown facts remain unknown regardless of
+configuration.
