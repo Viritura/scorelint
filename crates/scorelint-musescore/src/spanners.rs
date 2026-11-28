@@ -7,7 +7,8 @@
 use std::collections::BTreeMap;
 
 use roxmltree::Node;
-use scorelint_core::model::{Fact, Glissando, Limitation, Part, SourceLocation};
+use scorelint_core::model::{Fact, Glissando, Limitation, Part, SourceLocation, Tie};
+use scorelint_core::pitch::Pitch;
 use scorelint_core::Time;
 
 use crate::xml::{child, children, optional_fraction, optional_integer};
@@ -49,16 +50,30 @@ struct Start {
     target: Anchor,
 }
 
+/// One endpoint of a tie: sounding pitch, written pitch, and location.
+type TieNote = (Option<i16>, Option<Pitch>, SourceLocation);
+
 #[derive(Default)]
 pub(crate) struct Spanners {
     starts: Vec<Start>,
     ends: BTreeMap<Anchor, (i16, SourceLocation)>,
+    tie_starts: Vec<(usize, TieNote, Anchor)>,
+    tie_ends: BTreeMap<Anchor, TieNote>,
     limitations: Vec<Limitation>,
 }
 
 fn limit(limitations: &mut Vec<Limitation>, message: &str, location: SourceLocation) {
+    limit_fact(limitations, Fact::Glissandi, message, location);
+}
+
+fn limit_fact(
+    limitations: &mut Vec<Limitation>,
+    fact: Fact,
+    message: &str,
+    location: SourceLocation,
+) {
     limitations.push(Limitation {
-        fact: Fact::Glissandi,
+        fact,
         message: message.to_owned(),
         part_id: location.part_id.clone(),
         location: Some(location),
@@ -67,18 +82,34 @@ fn limit(limitations: &mut Vec<Limitation>, message: &str, location: SourceLocat
 
 impl Spanners {
     /// Record the spanners on one note and report whether it carries a tie.
+    /// `midi` includes any ottava; `tie_note` is the note's sounding and
+    /// written pitch, each None when uncertain.
     pub(crate) fn note(
         &mut self,
         note: Node<'_, '_>,
         part: usize,
         anchor: &Anchor,
         midi: i16,
+        tie_note: (Option<i16>, Option<Pitch>),
         location: &SourceLocation,
     ) -> Result<bool> {
         let mut tied = false;
+        let endpoint = || (tie_note.0, tie_note.1, location.clone());
         for spanner in children(note, "Spanner") {
             match spanner.attribute("type") {
-                Some("Tie" | "PartialTie") => tied = true,
+                Some(kind @ ("Tie" | "PartialTie")) => {
+                    tied = true;
+                    if kind == "PartialTie" {
+                        continue;
+                    }
+                    if let Some(next) = child(spanner, "next").and_then(|n| child(n, "location")) {
+                        self.tie_starts
+                            .push((part, endpoint(), anchor.relative(next)?));
+                    }
+                    if child(spanner, "prev").is_some() {
+                        self.tie_ends.insert(anchor.clone(), endpoint());
+                    }
+                }
                 Some("Glissando") => {
                     if let Some(next) = child(spanner, "next").and_then(|n| child(n, "location")) {
                         self.starts.push(Start {
@@ -108,6 +139,24 @@ impl Spanners {
     }
 
     pub(crate) fn resolve(mut self, parts: &mut [Part]) -> Vec<Limitation> {
+        for (part, (start_midi, start_written, location), target) in self.tie_starts {
+            match self.tie_ends.remove(&target) {
+                Some((end_midi, end_written, target)) => parts[part].ties.push(Tie {
+                    start_midi,
+                    end_midi,
+                    start_written,
+                    end_written,
+                    location,
+                    target,
+                }),
+                None => limit_fact(
+                    &mut self.limitations,
+                    Fact::TieEndpoints,
+                    "A tie end could not be located",
+                    location,
+                ),
+            }
+        }
         for start in self.starts {
             match self.ends.remove(&start.target) {
                 Some((end_midi, target)) => parts[start.part].glissandi.push(Glissando {

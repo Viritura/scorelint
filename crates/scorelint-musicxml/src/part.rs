@@ -668,6 +668,7 @@ pub fn parse(
         location: part_location,
         measures: Vec::new(),
         glissandi: Vec::new(),
+        ties: Vec::new(),
     };
     for (measure_index, raw) in children(node, "measure").enumerate() {
         let number = raw
@@ -803,6 +804,19 @@ pub fn parse(
             Fact::Glissandi,
             "A glissando has no matched stop",
             start.location,
+        );
+    }
+    let tied = part
+        .measures
+        .iter()
+        .flat_map(|m| &m.events)
+        .flat_map(|e| &e.notes)
+        .any(|n| n.tied);
+    if tied {
+        state.limit(
+            Fact::TieEndpoints,
+            "MusicXML pairs ties by pitch, so a tie between different pitches cannot be expressed",
+            part.location.clone(),
         );
     }
     part.transposition = state.transposition;

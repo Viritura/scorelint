@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use scorelint_core::instrument::infer_instrument;
 use scorelint_core::model::{
     BeamGroup, ClefChange, Event, EventKind, Fact, Glissando, Instrument, InstrumentSource,
-    Limitation, Measure, Meter, Part, Score, SourceLocation,
+    Limitation, Measure, Meter, Part, Score, SourceLocation, Tie,
 };
 use scorelint_core::Time;
 use serde_json::Value;
@@ -419,6 +419,32 @@ fn resolve(part: &mut Part, pending: &mut Pending, beams: Vec<PendingBeam>) -> R
             }
         }
     }
+    let notes: BTreeMap<_, _> = part
+        .measures
+        .iter()
+        .flat_map(|measure| &measure.events)
+        .flat_map(|event| &event.notes)
+        .filter_map(|note| {
+            let id = note.id.clone()?;
+            Some((
+                id,
+                (note.sounding_midi, note.written, note.location.clone()),
+            ))
+        })
+        .collect();
+    for tie in std::mem::take(&mut pending.ties) {
+        // Missing targets were reported above.
+        if let Some((end_midi, end_written, target)) = notes.get(&tie.target_id) {
+            part.ties.push(Tie {
+                start_midi: tie.start_midi,
+                end_midi: *end_midi,
+                start_written: tie.start_written,
+                end_written: *end_written,
+                location: tie.location,
+                target: target.clone(),
+            });
+        }
+    }
     for gliss in std::mem::take(&mut pending.glissandi) {
         let Some(target) = events.get(&gliss.target_id) else {
             pending.limit(
@@ -546,6 +572,7 @@ fn parse_part(
         location: part_location,
         measures: Vec::new(),
         glissandi: Vec::new(),
+        ties: Vec::new(),
     };
     let mut pending_beams = Vec::new();
     for (measure_index, (raw_measure, global)) in raw_measures.iter().zip(globals).enumerate() {
@@ -600,6 +627,7 @@ fn parse_part(
                 Fact::SoundingPitch,
                 Fact::WrittenPitch,
                 Fact::Ties,
+                Fact::TieEndpoints,
                 Fact::Beams,
                 Fact::Glissandi,
             ] {
@@ -763,6 +791,7 @@ pub fn parse(input: &str) -> Result<Score> {
             Fact::Meter,
             Fact::Rhythm,
             Fact::Ties,
+            Fact::TieEndpoints,
             Fact::Clef,
             Fact::Beams,
             Fact::Glissandi,

@@ -307,5 +307,6 @@ fn merge(
         location: info.location.clone(),
         measures,
         glissandi: Vec::new(),
+        ties: Vec::new(),
     }
 }

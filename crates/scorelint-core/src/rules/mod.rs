@@ -6,6 +6,7 @@ mod spelling;
 mod stops;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod ties;
 mod trombone;
 mod voices;
 
@@ -72,6 +73,7 @@ pub fn builtin_rules() -> Vec<Box<dyn Rule>> {
         Box::new(trombone::TromboneGlissRule),
         Box::new(rhythm::MidBarRule),
         Box::new(rhythm::BeamRule),
+        Box::new(ties::TiePitchRule),
         Box::new(spelling::ChromaticRule),
         Box::new(spelling::ChurnRule),
         Box::new(spelling::MelodicIntervalRule),

@@ -55,9 +55,17 @@ pub struct PendingGliss {
     pub target_id: String,
 }
 
+pub struct PendingTie {
+    pub start_midi: Option<i16>,
+    pub start_written: Option<Pitch>,
+    pub location: SourceLocation,
+    pub target_id: String,
+}
+
 #[derive(Default)]
 pub struct Pending {
     pub tie_targets: BTreeSet<String>,
+    pub ties: Vec<PendingTie>,
     pub glissandi: Vec<PendingGliss>,
     pub limitations: Vec<Limitation>,
 }
@@ -138,6 +146,12 @@ fn note(
             tied = true;
             if let Some(target) = optional_string(tie, "target", &tie_path)? {
                 pending.tie_targets.insert(target.to_owned());
+                pending.ties.push(PendingTie {
+                    start_midi: Some(sounding.midi()),
+                    start_written: written,
+                    location: location.clone(),
+                    target_id: target.to_owned(),
+                });
             } else if tie.get("lv").and_then(Value::as_bool) != Some(true) {
                 return Err(invalid(&tie_path, "tie requires a target or lv: true"));
             }
@@ -380,6 +394,7 @@ pub fn content(
                     Fact::SoundingPitch,
                     Fact::WrittenPitch,
                     Fact::Ties,
+                    Fact::TieEndpoints,
                     Fact::Beams,
                     Fact::Glissandi,
                 ] {

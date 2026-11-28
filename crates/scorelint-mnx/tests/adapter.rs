@@ -63,6 +63,11 @@ fn retains_exact_tuplet_time_and_resolves_ties_and_glissandi() {
     assert_eq!(part.glissandi.len(), 1);
     assert_eq!(part.glissandi[0].start_midi, 48);
     assert_eq!(part.glissandi[0].end_midi, 55);
+    assert_eq!(part.ties.len(), 1);
+    assert_eq!(
+        (part.ties[0].start_midi, part.ties[0].end_midi),
+        (Some(48), Some(48))
+    );
 }
 
 #[test]

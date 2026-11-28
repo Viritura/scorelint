@@ -522,6 +522,7 @@ pub(crate) fn build(
         (Fact::Rhythm, "Dorico notates durations automatically from stored lengths; notated rhythm is not evaluated"),
         (Fact::Beams, "Dorico beams automatically; beam groups are not evaluated"),
         (Fact::Ties, "Dorico stores tied notes as one event; only ties across barlines are known"),
+        (Fact::TieEndpoints, "Dorico derives ties from note lengths, so their endpoints always match"),
     ] {
         builder.limits.add(fact, message, location.clone());
     }
@@ -550,6 +551,7 @@ pub(crate) fn build(
             location,
             measures,
             glissandi: Vec::new(),
+            ties: Vec::new(),
         },
         notes,
         glissandi,

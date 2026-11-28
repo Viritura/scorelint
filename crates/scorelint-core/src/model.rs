@@ -42,6 +42,8 @@ pub enum Fact {
     Glissandi,
     /// Voice order and event visibility.
     Voices,
+    /// Which note each tie connects to.
+    TieEndpoints,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -127,6 +129,8 @@ pub struct Part {
     pub measures: Vec<Measure>,
     #[serde(default)]
     pub glissandi: Vec<Glissando>,
+    #[serde(default)]
+    pub ties: Vec<Tie>,
 }
 
 /// Concert pitch minus written pitch.
@@ -284,6 +288,18 @@ pub struct BeamGroup {
 pub struct Glissando {
     pub start_midi: i16,
     pub end_midi: i16,
+    pub location: SourceLocation,
+    pub target: SourceLocation,
+}
+
+/// A tie whose source names both of its notes.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tie {
+    pub start_midi: Option<i16>,
+    pub end_midi: Option<i16>,
+    pub start_written: Option<Pitch>,
+    pub end_written: Option<Pitch>,
     pub location: SourceLocation,
     pub target: SourceLocation,
 }

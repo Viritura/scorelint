@@ -27,11 +27,12 @@ const GRACE_TAGS: [&str; 8] = [
 ];
 
 /// Facts a measure repeat hides, since its content is not written out.
-const REPEATED_FACTS: [Fact; 6] = [
+const REPEATED_FACTS: [Fact; 7] = [
     Fact::Rhythm,
     Fact::SoundingPitch,
     Fact::WrittenPitch,
     Fact::Ties,
+    Fact::TieEndpoints,
     Fact::Beams,
     Fact::Glissandi,
 ];
@@ -318,7 +319,14 @@ fn read_note(
     } else {
         Some(shifted)
     };
-    let tied = spanners.note(raw, scope.staff.part_index, &anchor, shifted, &location)?;
+    let tied = spanners.note(
+        raw,
+        scope.staff.part_index,
+        &anchor,
+        shifted,
+        (sounding_midi, written),
+        &location,
+    )?;
     Ok(Note {
         id: optional_text(raw, "eid"),
         location,

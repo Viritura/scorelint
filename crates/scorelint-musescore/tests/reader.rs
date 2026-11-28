@@ -178,6 +178,22 @@ fn pairs_a_glissando_across_a_barline() {
         .any(|limitation| limitation.fact == Fact::Glissandi));
 }
 
+#[test]
+fn pairs_tie_endpoints_to_check_their_pitches() {
+    let start = "<Spanner type=\"Tie\"><Tie/><next><location><fractions>1/4</fractions>\
+        </location></next></Spanner>";
+    let end = "<Spanner type=\"Tie\"><prev><location><fractions>-1/4</fractions>\
+        </location></prev></Spanner>";
+    let voice = format!(
+        "{START}{}{}<Rest><durationType>half</durationType></Rest>",
+        chord("quarter", &note(60, 14, start)),
+        chord("quarter", &note(62, 16, end)),
+    );
+    let parsed = parse(&[&voice]);
+    assert_eq!(parsed.parts[0].ties.len(), 1);
+    assert_eq!(rule_findings(&parsed, "rhythm/tie-pitch").len(), 1);
+}
+
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
     for byte in bytes {

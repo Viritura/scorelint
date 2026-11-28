@@ -203,6 +203,26 @@ fn mismatched_notated_value_is_not_analyzed_as_a_confident_rhythm() {
 }
 
 #[test]
+fn ties_paired_by_pitch_leave_tie_pitch_not_checked() {
+    let input = r#"<score-partwise>
+      <part-list><score-part id="p"><part-name>Viola</part-name></score-part></part-list>
+      <part id="p"><measure number="1">
+        <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+        <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><tie type="start"/><type>half</type></note>
+        <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><tie type="stop"/><type>half</type></note>
+      </measure></part>
+    </score-partwise>"#;
+    let score = scorelint_musicxml::parse(input).unwrap();
+    let report = scorelint_core::analyze(&score, &Default::default()).unwrap();
+    let coverage = report
+        .coverage
+        .iter()
+        .find(|entry| entry.rule_id == "rhythm/tie-pitch")
+        .unwrap();
+    assert_eq!(coverage.status, scorelint_core::CoverageStatus::NotChecked);
+}
+
+#[test]
 fn implicit_pickup_does_not_change_the_following_meter() {
     let input = r#"<score-partwise>
       <part-list><score-part id="p"><part-name>Viola</part-name></score-part></part-list>
