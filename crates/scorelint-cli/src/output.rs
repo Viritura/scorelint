@@ -1,14 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use scorelint_core::{Confidence, CoverageStatus, Finding, Severity};
+use scorelint_core::model::{Meter, Time};
+use scorelint_core::{Confidence, CoverageStatus, Finding, Score, Severity, SourceLocation};
 use serde_json::{json, Value};
 
 use crate::Output;
 
-pub fn text(output: &Output) {
+pub fn text(output: &Output, verbose: bool) {
     for file in &output.files {
         println!("{} ({})", file.path, file.report.source_format);
-        for finding in &file.report.findings {
+        for (index, finding) in file.report.findings.iter().enumerate() {
             let location = &finding.location;
             let coordinates = match (location.line, location.column) {
                 (Some(line), Some(column)) => format!(":{line}:{column}"),
@@ -19,6 +20,17 @@ pub fn text(output: &Output) {
                 .confidence
                 .map(|confidence| format!(" ({} confidence)", confidence_name(confidence)))
                 .unwrap_or_default();
+            if !verbose {
+                println!(
+                    "  {}: {:?} [{}] {}{}",
+                    compact_location(location, file.beats.get(index).cloned().flatten()),
+                    finding.severity,
+                    finding.rule_id,
+                    finding.message,
+                    confidence
+                );
+                continue;
+            }
             println!(
                 "  {}{}: {:?} [{}] {}{}",
                 file.path,
@@ -88,6 +100,69 @@ pub fn text(output: &Output) {
             }
         }
     }
+}
+
+/// The beat of a finding, from the meter of its bar, such as `beat 2` or
+/// `beat 2 + 1/2` (half a beat after beat 2).
+pub fn beat(score: &Score, location: &SourceLocation) -> Option<String> {
+    let offset = location.offset?;
+    let index = location.measure_index?;
+    let measure = score
+        .parts
+        .iter()
+        .filter(|part| location.part_id.as_ref().is_none_or(|id| *id == part.id))
+        .find_map(|part| part.measures.iter().find(|measure| measure.index == index))?;
+    beat_label(measure.meter.as_ref()?, offset)
+}
+
+fn beat_label(meter: &Meter, offset: Time) -> Option<String> {
+    if meter.count == 0 || meter.unit == 0 || offset < Time::from_integer(0) {
+        return None;
+    }
+    let mut onsets = meter.beats();
+    let length = meter.length();
+    if offset >= length {
+        return None;
+    }
+    onsets.push(length);
+    let number = onsets.windows(2).position(|pair| offset < pair[1])?;
+    let start = onsets[number];
+    let fraction = (offset - start) / (onsets[number + 1] - start);
+    if fraction == Time::from_integer(0) {
+        Some(format!("beat {}", number + 1))
+    } else {
+        Some(format!("beat {} + {fraction}", number + 1))
+    }
+}
+
+fn compact_location(location: &SourceLocation, beat: Option<String>) -> String {
+    let mut fields = Vec::new();
+    if let Some(part) = &location.part_id {
+        fields.push(format!("part {part}"));
+    }
+    if let Some(measure) = &location.measure {
+        fields.push(format!("bar {measure}"));
+    } else if let Some(index) = location.measure_index {
+        fields.push(format!("bar index {index}"));
+    }
+    if let Some(beat) = &beat {
+        fields.push(beat.clone());
+    }
+    if let Some(staff) = location.staff {
+        fields.push(format!("staff {staff}"));
+    }
+    if let Some(voice) = &location.voice {
+        fields.push(format!("voice {voice}"));
+    }
+    if beat.is_none() {
+        if let Some(offset) = location.offset {
+            fields.push(format!("offset {offset}"));
+        }
+    }
+    if location.measure.is_none() && location.measure_index.is_none() || location.offset.is_none() {
+        fields.push(location.selector.clone());
+    }
+    fields.join(", ")
 }
 
 /// One line per rule with its finding count, split by confidence when rated.
@@ -267,9 +342,53 @@ pub fn sarif(output: &Output) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use scorelint_core::{Confidence, Finding, SourceLocation};
+    use scorelint_core::model::Meter;
+    use scorelint_core::{Confidence, Finding, SourceLocation, Time};
 
-    use super::{compact_reasons, summary};
+    use super::{beat_label, compact_location, compact_reasons, summary};
+
+    fn meter(count: u32, unit: u32) -> Meter {
+        Meter {
+            count,
+            unit,
+            groups: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn beats_follow_the_meter() {
+        let label = |meter: &Meter, n, d| beat_label(meter, Time::new(n, d));
+        assert_eq!(label(&meter(4, 4), 0, 1).as_deref(), Some("beat 1"));
+        assert_eq!(label(&meter(4, 4), 3, 8).as_deref(), Some("beat 2 + 1/2"));
+        assert_eq!(label(&meter(6, 8), 3, 8).as_deref(), Some("beat 2"));
+        assert_eq!(label(&meter(6, 8), 1, 8).as_deref(), Some("beat 1 + 1/3"));
+        assert_eq!(label(&meter(2, 2), 3, 4).as_deref(), Some("beat 2 + 1/2"));
+        assert_eq!(label(&meter(4, 4), 1, 1), None);
+    }
+
+    #[test]
+    fn compact_locations_show_the_beat() {
+        let mut location = SourceLocation::new("/parts/0/events/3");
+        location.part_id = Some("P1".into());
+        location.measure = Some("12".into());
+        location.staff = Some(2);
+        location.voice = Some("v2".into());
+        location.offset = Some(Time::new(3, 8));
+        assert_eq!(
+            compact_location(&location, Some("beat 2 + 1/2".into())),
+            "part P1, bar 12, beat 2 + 1/2, staff 2, voice v2"
+        );
+        assert_eq!(
+            compact_location(&location, None),
+            "part P1, bar 12, staff 2, voice v2, offset 3/8"
+        );
+        location.offset = None;
+        assert!(compact_location(&location, None).ends_with("/parts/0/events/3"));
+        assert_eq!(
+            compact_location(&SourceLocation::new("/events/9"), None),
+            "/events/9"
+        );
+    }
 
     #[test]
     fn merges_reasons_shared_by_parts() {

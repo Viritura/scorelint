@@ -37,6 +37,42 @@ fn copy_demo(directory: &TempDir, name: &str) -> PathBuf {
 }
 
 #[test]
+fn compact_and_verbose_text_preserve_every_finding() {
+    let score = fixture("orchestral-demo.mnx");
+    let path = score.to_str().unwrap();
+    let compact = run(&[path]);
+    let verbose = run(&["--verbose", path]);
+    let short_flag = run(&["-v", path]);
+    assert_eq!(compact.status.code(), verbose.status.code());
+    assert_eq!(verbose.stdout, short_flag.stdout);
+    let compact = String::from_utf8(compact.stdout).unwrap();
+    let verbose = String::from_utf8(verbose.stdout).unwrap();
+    let report = parsed(&run(&["--format", "json", path]));
+    let findings = report["files"][0]["report"]["findings"].as_array().unwrap();
+    for finding in findings {
+        let message = finding["message"].as_str().unwrap();
+        assert_eq!(compact.matches(message).count(), 1);
+        assert_eq!(verbose.matches(message).count(), 1);
+    }
+    assert!(compact.contains("part PViola, bar 1, beat "));
+    assert!(!compact.contains("offset "));
+    assert!(compact.contains("Summary: 12 findings"));
+    assert!(compact.contains("Partial ["));
+    assert!(!compact.contains("    assumption:"));
+    assert!(!compact.contains("    suggestion:"));
+    assert!(!compact.contains("    music:"));
+    assert!(verbose.contains("    assumption:"));
+    assert!(verbose.contains("    suggestion:"));
+    assert!(verbose.contains("    music:"));
+    for format in ["json", "sarif"] {
+        assert_eq!(
+            run(&["--format", format, path]).stdout,
+            run(&["--verbose", "--format", format, path]).stdout
+        );
+    }
+}
+
+#[test]
 fn paired_formats_produce_equivalent_findings_and_real_source_locations() {
     let mnx = fixture("orchestral-demo.mnx");
     let xml = fixture("orchestral-demo.musicxml");

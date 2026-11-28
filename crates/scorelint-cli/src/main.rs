@@ -44,6 +44,9 @@ struct Args {
     /// Select the output representation.
     #[arg(short, long, value_enum, default_value_t = Format::Text)]
     format: Format,
+    /// Show full finding details in text output. JSON and SARIF are unchanged.
+    #[arg(short, long)]
+    verbose: bool,
     /// Hide findings whose rule rates them below this confidence.
     #[arg(long, value_enum, value_name = "LEVEL")]
     min_confidence: Option<MinConfidence>,
@@ -74,6 +77,9 @@ impl From<MinConfidence> for Confidence {
 struct FileReport {
     path: String,
     report: Report,
+    /// Beat position of each finding, for compact text output.
+    #[serde(skip)]
+    beats: Vec<Option<String>>,
 }
 
 #[derive(Serialize)]
@@ -154,9 +160,15 @@ fn lint(path: &std::path::Path, args: &Args) -> Result<Option<FileReport>, Strin
             .retain(|finding| finding.confidence.is_none_or(|level| level >= floor));
         report.below_min_confidence += before - report.findings.len();
     }
+    let beats = report
+        .findings
+        .iter()
+        .map(|finding| output::beat(&score, &finding.location))
+        .collect();
     Ok(Some(FileReport {
         path: path.to_string_lossy().into_owned(),
         report,
+        beats,
     }))
 }
 
@@ -200,7 +212,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
         files,
     };
     match args.format {
-        Format::Text => output::text(&output),
+        Format::Text => output::text(&output, args.verbose),
         Format::Json => println!(
             "{}",
             serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
