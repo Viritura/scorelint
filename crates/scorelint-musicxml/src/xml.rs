@@ -120,12 +120,40 @@ pub fn duration(node: Node<'_, '_>, divisions: Option<Time>) -> Result<Time> {
         .ok_or_else(|| invalid(node, "duration exceeds supported precision"))
 }
 
+thread_local! {
+    // `text_pos_at` rescans from the start of the document, which is quadratic
+    // across a large score, so line starts are indexed once per input.
+    static LINE_STARTS: std::cell::RefCell<(usize, usize, Vec<usize>)> =
+        const { std::cell::RefCell::new((0, 0, Vec::new())) };
+}
+
+fn line_and_column(node: Node<'_, '_>) -> (usize, usize) {
+    let text = node.document().input_text();
+    let offset = node.range().start;
+    LINE_STARTS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let key = (text.as_ptr() as usize, text.len());
+        if (cache.0, cache.1) != key {
+            *cache = (
+                key.0,
+                key.1,
+                std::iter::once(0)
+                    .chain(text.match_indices('\n').map(|(index, _)| index + 1))
+                    .collect(),
+            );
+        }
+        let line = cache.2.partition_point(|start| *start <= offset);
+        let line_start = cache.2[line - 1];
+        (line, text[line_start..offset].chars().count() + 1)
+    })
+}
+
 pub fn location(node: Node<'_, '_>, selector: String, part_id: &str) -> SourceLocation {
-    let position = node.document().text_pos_at(node.range().start);
+    let (line, column) = line_and_column(node);
     let mut location = SourceLocation::new(selector);
     location.part_id = Some(part_id.to_owned());
     location.element_id = node.attribute("id").map(str::to_owned);
-    location.line = Some(position.row as usize);
-    location.column = Some(position.col as usize);
+    location.line = Some(line);
+    location.column = Some(column);
     location
 }
