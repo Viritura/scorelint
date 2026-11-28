@@ -57,7 +57,7 @@ rules currently need.
 | Hyrule | 98% | String section instruments mapped to `strings.group` by MuseScore's instrument template; part names double escaped |
 | Touhou | 100% | Clarinet, sax, horn and trumpet staves show concert keys beside written pitches, exactly as MuseScore displays the score |
 | Xenoblade | n/a | MuseScore's command line cannot open the file (exit 1320, every format); the native reader parses it in 0.2 s |
-| Dorico probes | about 100% | 6/8 durations doubled in one probe; empty bar becomes an explicit rest |
+| Dorico probes | about 100% | Empty bar becomes an explicit rest (the 6/8 difference was a malformed probe input, see below) |
 
 Spike results (finding counts; native and MNX agree exactly everywhere):
 
@@ -100,8 +100,20 @@ Other defects found on the way:
   inside `<octave-shift type="down" size="8"/>` imports as G6.
 - **Scorelint native reader**: ignores `<InstrumentChange>` (Hyrule flute to
   piccolo, 104 notes an octave off) and extracts no MuseScore beams.
-- **Scorelint MusicXML reader**: ignores `<slide>`; the 6/8 Dorico duration
-  issue is unexplained.
+- **Scorelint MusicXML reader**: ignores `<slide>`, and trusts `<duration>`
+  without checking it against `<type>` and `<dot>`.
+- **6/8 probe input was malformed.** The compared `dorico-meter-key.musicxml`
+  is the hand-written probe input, not a Dorico export. It declares
+  `<divisions>2</divisions>` but writes a dotted quarter as duration 6 (should
+  be 3), so every bar holds 6/4 under a 6/8 meter. Dorico imported the notated
+  types (dotted quarters, 3/8 each); Scorelint's MusicXML reader trusted
+  `<duration>` (3/4 each). Neither Dorico nor its reader is at fault.
+- **MuseScore glissando export.** `exportmusicxml.cpp` chooses the tag from the
+  line shape only: straight lines become `<slide line-type=...>`, wavy lines
+  `<glissando line-type="wavy">`. The playback style (chromatic, white keys,
+  black keys, diatonic, portamento) and the harp flag are not exported, so
+  only the native reader can lint them. In the samples, Xenoblade's four harp
+  glissandi use the chromatic playback style, which a pedal harp cannot play.
 
 ### Native fixability
 
@@ -172,6 +184,6 @@ to consume Scorelint's intermediate form directly.
 - Fix the Viritura ottava pitch handling on import and export.
 - Native reader: `<InstrumentChange>`, MuseScore beams, separate displayed
   (ottava) pitch from written pitch.
-- MusicXML reader: `<slide>`, investigate the 6/8 Dorico durations.
+- MusicXML reader: `<slide>`, check `<duration>` against `<type>` and `<dot>`.
 - Map Dorico instrument IDs (`wind.clarinet.bflat`) to MusicXML sounds
   (`wind.reed.clarinet.bflat`).
