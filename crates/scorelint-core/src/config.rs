@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -28,11 +29,92 @@ impl Level {
     }
 }
 
+/// A rule's severity and typed options at one configuration scope. In JSON it
+/// is either a level, such as `"warning"`, or `{ "level": ..., "options": ... }`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "RawRuleSetting", rename_all = "camelCase")]
+pub struct RuleSetting {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<Level>,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub options: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawRuleSetting {
+    Level(Level),
+    Detailed(DetailedRuleSetting),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DetailedRuleSetting {
+    level: Option<Level>,
+    #[serde(default)]
+    options: Value,
+}
+
+impl From<RawRuleSetting> for RuleSetting {
+    fn from(raw: RawRuleSetting) -> Self {
+        match raw {
+            RawRuleSetting::Level(level) => Self {
+                level: Some(level),
+                options: Value::Null,
+            },
+            RawRuleSetting::Detailed(detailed) => Self {
+                level: detailed.level,
+                options: detailed.options,
+            },
+        }
+    }
+}
+
+impl From<Level> for RuleSetting {
+    fn from(level: Level) -> Self {
+        Self {
+            level: Some(level),
+            options: Value::Null,
+        }
+    }
+}
+
+impl RuleSetting {
+    fn overlay(&mut self, later: RuleSetting) {
+        if later.level.is_some() {
+            self.level = later.level;
+        }
+        merge_options(&mut self.options, later.options);
+    }
+}
+
+/// Objects merge key by key; any other later value replaces the earlier one.
+pub fn merge_options(base: &mut Value, later: Value) {
+    match (base, later) {
+        (_, Value::Null) => {}
+        (Value::Object(base), Value::Object(later)) => {
+            for (key, value) in later {
+                merge_options(base.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (base, later) => *base = later,
+    }
+}
+
+fn overlay_rules(base: &mut BTreeMap<String, RuleSetting>, later: BTreeMap<String, RuleSetting>) {
+    for (id, setting) in later {
+        base.entry(id).or_default().overlay(setting);
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct Config {
     pub version: Option<u32>,
-    pub rules: BTreeMap<String, Level>,
+    /// Ensemble conventions applied beneath this configuration. Defaults to
+    /// `orchestra`; see [`crate::presets`].
+    pub preset: Option<String>,
+    pub rules: BTreeMap<String, RuleSetting>,
     pub parts: BTreeMap<String, PartConfig>,
     pub plugins: BTreeMap<String, PluginConfig>,
     pub ignore: Vec<Ignore>,
@@ -58,7 +140,7 @@ pub struct PartConfig {
     pub max_stopped_spread: Option<i16>,
     pub trombone_f_attachment: Option<bool>,
     pub range: Option<PitchRange>,
-    pub rules: BTreeMap<String, Level>,
+    pub rules: BTreeMap<String, RuleSetting>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -90,6 +172,14 @@ pub enum ConfigError {
     InvalidPart { part: String, message: String },
     #[error("invalid ignore entry: {0}")]
     InvalidIgnore(String),
+    #[error("unknown preset {0:?}; expected orchestra, brass-band, or none")]
+    UnknownPreset(String),
+    #[error("invalid options for rule {rule:?}{scope}: {message}")]
+    InvalidOptions {
+        rule: String,
+        scope: String,
+        message: String,
+    },
 }
 
 impl Config {
@@ -98,7 +188,10 @@ impl Config {
         if later.version.is_some() {
             self.version = later.version;
         }
-        self.rules.extend(later.rules);
+        if later.preset.is_some() {
+            self.preset = later.preset;
+        }
+        overlay_rules(&mut self.rules, later.rules);
         self.plugins.extend(later.plugins);
         self.ignore.extend(later.ignore);
         for (id, incoming) in later.parts {
@@ -121,16 +214,49 @@ impl Config {
             if incoming.range.is_some() {
                 current.range = incoming.range;
             }
-            current.rules.extend(incoming.rules);
+            overlay_rules(&mut current.rules, incoming.rules);
         }
+    }
+
+    /// The preset's conventions with this configuration layered on top.
+    pub fn effective(&self) -> Result<Config, ConfigError> {
+        let name = self.preset.as_deref().unwrap_or(crate::presets::DEFAULT);
+        let mut config = crate::presets::preset(name)
+            .ok_or_else(|| ConfigError::UnknownPreset(name.to_owned()))?;
+        config.overlay(self.clone());
+        config.preset = Some(name.to_owned());
+        Ok(config)
     }
 
     pub fn level(&self, rule: &str, part: Option<&str>, default: Level) -> Level {
         part.and_then(|id| self.parts.get(id))
             .and_then(|part| part.rules.get(rule))
-            .or_else(|| self.rules.get(rule))
-            .copied()
+            .and_then(|setting| setting.level)
+            .or_else(|| self.rules.get(rule).and_then(|setting| setting.level))
             .unwrap_or(default)
+    }
+
+    /// Merged options for a rule, with part options over score-wide ones.
+    pub fn raw_options(&self, rule: &str, part: Option<&str>) -> Value {
+        let mut options = self
+            .rules
+            .get(rule)
+            .map_or(Value::Null, |setting| setting.options.clone());
+        if let Some(setting) = part
+            .and_then(|id| self.parts.get(id))
+            .and_then(|part| part.rules.get(rule))
+        {
+            merge_options(&mut options, setting.options.clone());
+        }
+        options
+    }
+
+    /// Typed options; call only after [`crate::rules::analyze`] validated them.
+    pub fn options<T: DeserializeOwned + Default>(&self, rule: &str, part: Option<&str>) -> T {
+        match self.raw_options(rule, part) {
+            Value::Null => T::default(),
+            value => serde_json::from_value(value).unwrap_or_default(),
+        }
     }
 
     pub fn part(&self, id: &str) -> Option<&PartConfig> {
@@ -173,36 +299,36 @@ impl Config {
                     scope: String::new(),
                 });
             }
-            let mut ignored = BTreeSet::new();
-            for entry in &self.ignore {
-                if !is_known(&entry.rule) {
-                    return Err(ConfigError::UnknownRule {
-                        rule: entry.rule.clone(),
-                        scope: " in ignore entry".to_owned(),
-                    });
-                }
-                if entry.selector.trim().is_empty()
-                    || entry.reason.trim().is_empty()
-                    || entry.source_sha256.len() != 64
-                    || !entry
-                        .source_sha256
-                        .bytes()
-                        .all(|byte| byte.is_ascii_hexdigit())
-                {
-                    return Err(ConfigError::InvalidIgnore(
+        }
+        let mut ignored = BTreeSet::new();
+        for entry in &self.ignore {
+            if !is_known(&entry.rule) {
+                return Err(ConfigError::UnknownRule {
+                    rule: entry.rule.clone(),
+                    scope: " in ignore entry".to_owned(),
+                });
+            }
+            if entry.selector.trim().is_empty()
+                || entry.reason.trim().is_empty()
+                || entry.source_sha256.len() != 64
+                || !entry
+                    .source_sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(ConfigError::InvalidIgnore(
                         "selector and reason are required, and sourceSha256 must be a SHA-256 hex digest"
                             .to_owned(),
                     ));
-                }
-                if !ignored.insert((
-                    &entry.rule,
-                    &entry.selector,
-                    entry.source_sha256.to_ascii_lowercase(),
-                )) {
-                    return Err(ConfigError::InvalidIgnore(
-                        "duplicate rule, selector, and source digest".to_owned(),
-                    ));
-                }
+            }
+            if !ignored.insert((
+                &entry.rule,
+                &entry.selector,
+                entry.source_sha256.to_ascii_lowercase(),
+            )) {
+                return Err(ConfigError::InvalidIgnore(
+                    "duplicate rule, selector, and source digest".to_owned(),
+                ));
             }
         }
         for (id, part) in &self.parts {
@@ -228,9 +354,12 @@ impl Config {
             if let Some(clefs) = &part.allowed_clefs {
                 if clefs
                     .iter()
-                    .any(|s| !["treble", "bass", "alto", "tenor"].contains(&s.as_str()))
+                    .any(|s| !crate::clef::NAMES.contains(&s.as_str()))
                 {
-                    return Err(invalid("allowedClefs accepts treble, bass, alto, or tenor"));
+                    return Err(invalid(&format!(
+                        "allowedClefs accepts {}",
+                        crate::clef::NAMES.join(", ")
+                    )));
                 }
             }
             if let Some(strings) = &part.open_strings_midi {
@@ -279,8 +408,45 @@ mod tests {
         let part = &base.parts["p1"];
         assert_eq!(part.instrument.as_deref(), Some("strings.viola"));
         assert_eq!(part.allowed_clefs.as_ref().unwrap(), &["alto"]);
-        assert_eq!(part.rules["x"], Level::Warning);
-        assert_eq!(part.rules["y"], Level::Off);
+        assert_eq!(part.rules["x"].level, Some(Level::Warning));
+        assert_eq!(part.rules["y"].level, Some(Level::Off));
+    }
+
+    #[test]
+    fn rule_options_merge_across_layers_and_scopes() {
+        let mut base: Config = serde_json::from_str(
+            r#"{"rules":{"r":{"level":"info","options":{"a":1,"nested":{"x":1,"y":1}}}}}"#,
+        )
+        .unwrap();
+        let later: Config = serde_json::from_str(
+            r#"{"rules":{"r":{"options":{"nested":{"y":2}}}},
+                "parts":{"p1":{"rules":{"r":{"options":{"a":3}}}}}}"#,
+        )
+        .unwrap();
+        base.overlay(later);
+        assert_eq!(base.level("r", Some("p1"), Level::Off), Level::Info);
+        assert_eq!(
+            base.raw_options("r", None),
+            serde_json::json!({"a":1,"nested":{"x":1,"y":2}})
+        );
+        assert_eq!(base.raw_options("r", Some("p1"))["a"], 3);
+    }
+
+    #[test]
+    fn presets_sit_beneath_user_configuration() {
+        let config: Config = serde_json::from_str(
+            r#"{"rules":{"orchestral/clef":{"options":{"instruments":{"strings.viola":{"bass":"warning"}}}}}}"#,
+        )
+        .unwrap();
+        let effective = config.effective().unwrap();
+        let clefs = effective.raw_options("orchestral/clef", None);
+        assert_eq!(clefs["instruments"]["strings.viola"]["bass"], "warning");
+        assert_eq!(clefs["instruments"]["strings.viola"]["alto"], "off");
+        let unknown: Config = serde_json::from_str(r#"{"preset":"marching"}"#).unwrap();
+        assert!(matches!(
+            unknown.effective(),
+            Err(ConfigError::UnknownPreset(_))
+        ));
     }
 
     #[test]

@@ -46,8 +46,10 @@ fn paired_formats_produce_equivalent_findings_and_real_source_locations() {
         mnx.to_str().unwrap(),
         xml.to_str().unwrap(),
     ]);
-    assert!(
-        output.status.success(),
+    // The orchestra preset reports viola bass clef as an error.
+    assert_eq!(
+        output.status.code(),
+        Some(1),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -72,14 +74,14 @@ fn paired_formats_produce_equivalent_findings_and_real_source_locations() {
     };
     let expected = signatures(&reports[0]);
     assert_eq!(expected, signatures(&reports[1]));
-    assert_eq!(expected.len(), 14);
+    assert_eq!(expected.len(), 12);
     let mut counts = BTreeMap::new();
     for (rule, _, _, _) in &expected {
         *counts.entry(rule.as_str()).or_insert(0) += 1;
     }
     assert_eq!(counts["orchestral/clef"], 3);
-    assert_eq!(counts["orchestral/string-stops"], 1);
-    assert_eq!(counts["orchestral/trombone-glissando"], 1);
+    assert!(!counts.contains_key("orchestral/string-stops"));
+    assert!(!counts.contains_key("orchestral/trombone-glissando"));
     assert_eq!(counts["orchestral/range"], 1);
     assert_eq!(counts["rhythm/strong-boundary"], 1);
     assert_eq!(counts["rhythm/beam-boundary"], 1);
@@ -117,8 +119,9 @@ fn musescore_demo_matches_the_musicxml_findings() {
         mscx.to_str().unwrap(),
         xml.to_str().unwrap(),
     ]);
-    assert!(
-        output.status.success(),
+    assert_eq!(
+        output.status.code(),
+        Some(1),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -141,7 +144,7 @@ fn musescore_demo_matches_the_musicxml_findings() {
     let report = &json["files"][0]["report"];
     assert_eq!(report["sourceFormat"], "musescore");
     let expected = signatures(&json["files"][1]);
-    assert_eq!(expected.len(), 14);
+    assert_eq!(expected.len(), 12);
     assert_eq!(signatures(&json["files"][0]), expected);
     assert!(report["findings"][0]["location"]["line"].as_u64().unwrap() > 0);
 }
@@ -152,7 +155,7 @@ fn config_layers_change_severity_and_allow_part_exceptions() {
     let score = copy_demo(&directory, "piece.mnx");
     fs::write(
         directory.path().join("scorelint.json"),
-        r#"{"rules":{"orchestral/clef":"error"}}"#,
+        r#"{"rules":{"orchestral/clef":{"options":{"instruments":{"strings.cello":{"alto":"error"}}}}}}"#,
     )
     .unwrap();
     fs::write(
@@ -169,14 +172,14 @@ fn config_layers_change_severity_and_allow_part_exceptions() {
         .unwrap()
         .iter()
         .filter(|finding| finding["ruleId"] == "orchestral/clef")
+        .map(|finding| {
+            (
+                finding["location"]["partId"].as_str().unwrap(),
+                finding["severity"].as_str().unwrap(),
+            )
+        })
         .collect();
-    assert_eq!(clefs.len(), 2);
-    assert!(
-        clefs
-            .iter()
-            .all(|finding| finding["severity"] == "error"
-                && finding["location"]["partId"] != "PViola")
-    );
+    assert_eq!(clefs, [("PCello", "error"), ("PBass", "warning")]);
     let without_sidecar = parsed(&run(&["--format", "json", "--no-sidecar", score_path]));
     assert_eq!(
         without_sidecar["files"][0]["report"]["findings"]
@@ -227,7 +230,7 @@ fn ignores_are_visible_revision_bound_and_exported_to_sarif() {
             .as_array()
             .unwrap()
             .len(),
-        13
+        11
     );
     assert_eq!(
         ignored["files"][0]["report"]["suppressed"][0]["reason"],
@@ -239,7 +242,7 @@ fn ignores_are_visible_revision_bound_and_exported_to_sarif() {
     let sarif = parsed(&run(&["--format", "sarif", score_path]));
     assert_eq!(sarif["version"], "2.1.0");
     let results = sarif["runs"][0]["results"].as_array().unwrap();
-    assert_eq!(results.len(), 14);
+    assert_eq!(results.len(), 12);
     assert!(
         results
             .iter()
@@ -259,7 +262,7 @@ fn ignores_are_visible_revision_bound_and_exported_to_sarif() {
             .as_array()
             .unwrap()
             .len(),
-        14
+        12
     );
     assert_eq!(
         stale["files"][0]["report"]["unmatchedIgnores"]

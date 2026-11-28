@@ -389,11 +389,12 @@ impl Builder<'_, '_, '_> {
         start: Time,
         location: SourceLocation,
     ) {
-        if let Some((sign, staff_position)) = clefs::clef(entity) {
+        if let Some((sign, staff_position, octave)) = clefs::clef(entity) {
             let clefs = &mut self.measures[bar].clefs;
             clefs.push(ClefChange {
                 sign,
                 staff_position,
+                octave,
                 staff,
                 start,
                 location,

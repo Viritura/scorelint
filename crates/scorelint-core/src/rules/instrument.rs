@@ -1,8 +1,13 @@
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::Value;
+
 use crate::config::{Config, Level};
 use crate::diagnostic::Finding;
 use crate::model::{Fact, Score, Transposition};
 
-use super::{Rule, RuleResult};
+use super::{validate_typed, Rule, RuleResult};
 
 pub struct TransposedKeyRule;
 pub struct TranspositionRule;
@@ -10,52 +15,20 @@ pub struct TranspositionRule;
 const KEY: &str = "instrument/transposed-key";
 const TRANSPOSITION: &str = "instrument/transposition";
 
+/// Accepted transpositions per sound ID, usually supplied by a preset. The
+/// first entry is the one named in messages.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct TranspositionOptions {
+    instruments: BTreeMap<String, Vec<Transposition>>,
+}
+
+#[cfg(test)]
 const fn interval(diatonic: i16, chromatic: i16) -> Transposition {
     Transposition {
         diatonic,
         chromatic,
     }
-}
-
-/// Standard orchestral transpositions per sound ID. Bass clarinet also appears
-/// in bass clef sounding only a major second lower.
-fn standard_transpositions(sound_id: &str) -> Option<&'static [Transposition]> {
-    const AT_PITCH: &[Transposition] = &[Transposition::NONE];
-    const MAJOR_SECOND: &[Transposition] = &[interval(-1, -2)];
-    const A_CLARINET: &[Transposition] = &[interval(-2, -3)];
-    const E_FLAT_CLARINET: &[Transposition] = &[interval(2, 3)];
-    const BASS_CLARINET: &[Transposition] = &[interval(-8, -14), interval(-1, -2)];
-    const FIFTH: &[Transposition] = &[interval(-4, -7)];
-    const MAJOR_SIXTH: &[Transposition] = &[interval(-5, -9)];
-    const MAJOR_NINTH: &[Transposition] = &[interval(-8, -14)];
-    const MAJOR_THIRTEENTH: &[Transposition] = &[interval(-12, -21)];
-    const OCTAVE_UP: &[Transposition] = &[interval(7, 12)];
-    const OCTAVE_DOWN: &[Transposition] = &[interval(-7, -12)];
-    Some(match sound_id {
-        "wind.flutes.flute"
-        | "wind.reed.oboe"
-        | "wind.reed.bassoon"
-        | "brass.trombone"
-        | "brass.trombone.bass"
-        | "brass.tuba"
-        | "strings.violin"
-        | "strings.viola"
-        | "strings.cello" => AT_PITCH,
-        "wind.reed.clarinet.bflat"
-        | "wind.reed.saxophone.soprano"
-        | "brass.trumpet.bflat"
-        | "brass.flugelhorn" => MAJOR_SECOND,
-        "wind.reed.clarinet.a" => A_CLARINET,
-        "wind.reed.clarinet.eflat" => E_FLAT_CLARINET,
-        "wind.reed.clarinet.bass" => BASS_CLARINET,
-        "wind.reed.english-horn" | "wind.flutes.flute.alto" | "brass.french-horn" => FIFTH,
-        "wind.reed.saxophone.alto" => MAJOR_SIXTH,
-        "wind.reed.saxophone.tenor" => MAJOR_NINTH,
-        "wind.reed.saxophone.baritone" => MAJOR_THIRTEENTH,
-        "wind.flutes.flute.piccolo" => OCTAVE_UP,
-        "wind.reed.contrabassoon" | "strings.contrabass" => OCTAVE_DOWN,
-        _ => return None,
-    })
 }
 
 fn describe(t: Transposition) -> String {
@@ -222,12 +195,17 @@ impl Rule for TranspositionRule {
         &[Fact::Instrument]
     }
 
+    fn validate_options(&self, options: &Value) -> Result<(), String> {
+        validate_typed::<TranspositionOptions>(options)
+    }
+
     fn check(&self, score: &Score, config: &Config) -> RuleResult {
         let mut result = RuleResult::default();
         for part in &score.parts {
             if config.level(TRANSPOSITION, Some(&part.id), self.default_level()) == Level::Off {
                 continue;
             }
+            let options: TranspositionOptions = config.options(TRANSPOSITION, Some(&part.id));
             let Some((instrument, source)) = config.instrument(part) else {
                 result
                     .skipped
@@ -241,7 +219,11 @@ impl Rule for TranspositionRule {
                 continue;
             };
             result.examined += 1;
-            let Some(standard) = standard_transpositions(instrument) else {
+            let Some(standard) = options
+                .instruments
+                .get(instrument)
+                .filter(|s| !s.is_empty())
+            else {
                 continue;
             };
             if standard.contains(&transposition) {
@@ -258,9 +240,10 @@ impl Rule for TranspositionRule {
                 part.location.clone(),
             );
             finding.assumptions.push(source.to_owned());
-            finding
-                .assumptions
-                .push("standard orchestral transposition for this instrument".to_owned());
+            finding.assumptions.push(format!(
+                "standard transposition from the {} preset or configuration",
+                config.preset.as_deref().unwrap_or(crate::presets::DEFAULT)
+            ));
             result.findings.push(finding);
         }
         result
@@ -285,6 +268,31 @@ mod tests {
             describe(interval(7, 12)),
             "sounds an octave higher than written"
         );
+    }
+
+    #[test]
+    fn transpositions_follow_the_preset() {
+        use crate::model::{Instrument, InstrumentSource};
+        use crate::rules::{analyze, test_support};
+
+        let mut part = test_support::part("tbn", vec![test_support::measure(0, Vec::new())]);
+        part.instrument = Some(Instrument {
+            sound_id: "brass.trombone".to_owned(),
+            source: InstrumentSource::Explicit,
+        });
+        part.transposition = Some(interval(-8, -14));
+        let score = test_support::score(vec![part]);
+        let count = |preset: &str| {
+            let config: Config = serde_json::from_str(preset).unwrap();
+            analyze(&score, &config)
+                .unwrap()
+                .findings
+                .iter()
+                .filter(|f| f.rule_id == TRANSPOSITION)
+                .count()
+        };
+        assert_eq!(count("{}"), 1);
+        assert_eq!(count(r#"{"preset": "brass-band"}"#), 0);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::Ignore;
+use crate::config::{Ignore, Level};
 use crate::model::{Limitation, SourceLocation};
 use crate::pitch::Pitch;
 
@@ -26,6 +26,10 @@ pub struct Finding {
     pub assumptions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suggestion: Option<Suggestion>,
+    /// A level chosen by the rule's own policy, such as a per-clef level. It
+    /// replaces the rule level unless the rule is off for this part.
+    #[serde(skip)]
+    pub level: Option<Level>,
 }
 
 impl Finding {
@@ -44,6 +48,7 @@ impl Finding {
             related_locations: Vec::new(),
             assumptions: Vec::new(),
             suggestion: None,
+            level: None,
         }
     }
 }

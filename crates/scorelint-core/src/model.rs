@@ -221,6 +221,10 @@ fn yes() -> bool {
     true
 }
 
+fn is_zero(value: &i8) -> bool {
+    *value == 0
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EventKind {
@@ -248,6 +252,9 @@ pub struct ClefChange {
     pub sign: String,
     /// Staff position in half-line steps, with the middle line at zero.
     pub staff_position: i32,
+    /// Octave transposition of an octave clef, such as -1 for treble-8vb.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub octave: i8,
     pub staff: u32,
     pub start: Time,
     pub location: SourceLocation,

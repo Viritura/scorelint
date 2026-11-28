@@ -221,9 +221,11 @@ fn attributes(
             state.limit(Fact::Clef, "Clef without a line is not checked", clef_loc);
             continue;
         };
+        let octave = optional_integer(clef, "clef-octave-change", -3, 3)?.unwrap_or(0) as i8;
         measure.clefs.push(ClefChange {
             sign,
             staff_position: (line as i32) * 2 - 6,
+            octave,
             staff,
             start: cursor,
             location: clef_loc,

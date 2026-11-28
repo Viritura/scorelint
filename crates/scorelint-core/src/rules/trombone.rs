@@ -25,7 +25,7 @@ impl Rule for TromboneGlissRule {
     }
 
     fn default_level(&self) -> Level {
-        Level::Info
+        Level::Off
     }
 
     fn required_facts(&self) -> &'static [Fact] {

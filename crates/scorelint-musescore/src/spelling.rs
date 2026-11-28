@@ -33,28 +33,36 @@ pub(crate) fn pitch(tpc: i64, midi: i16) -> Option<Pitch> {
 }
 
 pub(crate) enum ClefKind {
-    /// Sign and staff position in half-line steps from the middle line.
-    Pitched(&'static str, i32),
+    /// Sign, staff position in half-line steps from the middle line, and
+    /// octave transposition.
+    Pitched(&'static str, i32, i8),
     Percussion,
     Tablature,
 }
 
-/// Map MuseScore clef names to their sign and written staff position. Octave
-/// transposition and historical glyph variants keep their base position.
+/// Map MuseScore clef names to their sign, written staff position, and octave
+/// transposition. Historical glyph variants keep their base position.
 pub(crate) fn clef(name: &str) -> Option<ClefKind> {
     let kind = match name {
-        "G" | "G8vb" | "G8va" | "G15mb" | "G15ma" | "G8vbo" | "G8vbp" | "G8vbc" => {
-            ClefKind::Pitched("G", -2)
-        }
-        "G1" => ClefKind::Pitched("G", -4),
-        "C1" | "C1_F18C" | "C1_F20C" => ClefKind::Pitched("C", -4),
-        "C2" => ClefKind::Pitched("C", -2),
-        "C3" | "C3_F18C" | "C3_F20C" => ClefKind::Pitched("C", 0),
-        "C4" | "C4_8VB" | "C4_F18C" | "C4_F20C" => ClefKind::Pitched("C", 2),
-        "C5" => ClefKind::Pitched("C", 4),
-        "F" | "F8vb" | "F15mb" | "F8va" | "F15ma" | "F_F18C" | "F_19C" => ClefKind::Pitched("F", 2),
-        "F3" => ClefKind::Pitched("F", 0),
-        "F5" => ClefKind::Pitched("F", 4),
+        "G" => ClefKind::Pitched("G", -2, 0),
+        "G8vb" | "G8vbo" | "G8vbp" | "G8vbc" => ClefKind::Pitched("G", -2, -1),
+        "G8va" => ClefKind::Pitched("G", -2, 1),
+        "G15mb" => ClefKind::Pitched("G", -2, -2),
+        "G15ma" => ClefKind::Pitched("G", -2, 2),
+        "G1" => ClefKind::Pitched("G", -4, 0),
+        "C1" | "C1_F18C" | "C1_F20C" => ClefKind::Pitched("C", -4, 0),
+        "C2" => ClefKind::Pitched("C", -2, 0),
+        "C3" | "C3_F18C" | "C3_F20C" => ClefKind::Pitched("C", 0, 0),
+        "C4" | "C4_F18C" | "C4_F20C" => ClefKind::Pitched("C", 2, 0),
+        "C4_8VB" => ClefKind::Pitched("C", 2, -1),
+        "C5" => ClefKind::Pitched("C", 4, 0),
+        "F" | "F_F18C" | "F_19C" => ClefKind::Pitched("F", 2, 0),
+        "F8vb" => ClefKind::Pitched("F", 2, -1),
+        "F8va" => ClefKind::Pitched("F", 2, 1),
+        "F15mb" => ClefKind::Pitched("F", 2, -2),
+        "F15ma" => ClefKind::Pitched("F", 2, 2),
+        "F3" => ClefKind::Pitched("F", 0, 0),
+        "F5" => ClefKind::Pitched("F", 4, 0),
         "PERC" | "PERC2" => ClefKind::Percussion,
         "TAB" | "TAB4" | "TAB2" | "TAB4_SERIF" => ClefKind::Tablature,
         _ => return None,

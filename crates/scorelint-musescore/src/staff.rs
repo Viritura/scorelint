@@ -215,13 +215,16 @@ impl Reader<'_, '_, '_> {
             return;
         }
         match clef(&name) {
-            Some(ClefKind::Pitched(sign, staff_position)) => self.out.clefs.push(ClefChange {
-                sign: sign.to_owned(),
-                staff_position,
-                staff: self.scope.staff.local,
-                start,
-                location,
-            }),
+            Some(ClefKind::Pitched(sign, staff_position, octave)) => {
+                self.out.clefs.push(ClefChange {
+                    sign: sign.to_owned(),
+                    staff_position,
+                    octave,
+                    staff: self.scope.staff.local,
+                    start,
+                    location,
+                })
+            }
             Some(ClefKind::Percussion | ClefKind::Tablature) => limits.add(
                 Fact::Clef,
                 "Percussion and tablature clefs are not checked",

@@ -4,10 +4,14 @@ mod range;
 mod rhythm;
 mod spelling;
 mod stops;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod trombone;
 
 use std::collections::BTreeSet;
 
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 use thiserror::Error;
 
 use crate::config::{Config, ConfigError, Level};
@@ -20,6 +24,25 @@ pub trait Rule: Send + Sync {
     fn default_level(&self) -> Level;
     fn required_facts(&self) -> &'static [Fact];
     fn check(&self, score: &Score, config: &Config) -> RuleResult;
+
+    /// Check merged options at one scope. Rules without options accept none.
+    fn validate_options(&self, options: &Value) -> Result<(), String> {
+        match options {
+            Value::Null => Ok(()),
+            Value::Object(map) if map.is_empty() => Ok(()),
+            _ => Err("this rule has no options".to_owned()),
+        }
+    }
+}
+
+/// Validate options by deserializing them into the rule's options type.
+pub(crate) fn validate_typed<T: DeserializeOwned>(options: &Value) -> Result<(), String> {
+    if options.is_null() {
+        return Ok(());
+    }
+    serde_json::from_value::<T>(options.clone())
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 #[derive(Default)]
@@ -72,6 +95,8 @@ pub fn analyze_with_rules(
         }
     }
     config.validate(&ids.iter().copied().collect::<Vec<_>>())?;
+    let config = &config.effective()?;
+    validate_options(config, rules)?;
 
     let mut findings = Vec::new();
     let mut coverage = Vec::new();
@@ -99,6 +124,10 @@ pub fn analyze_with_rules(
                 finding.location.part_id.as_deref(),
                 rule.default_level(),
             );
+            let level = match (level, finding.level) {
+                (Level::Off, _) | (_, None) => level,
+                (_, Some(policy)) => policy,
+            };
             if let Some(severity) = level.severity() {
                 finding.rule_id = rule.id().to_owned();
                 finding.severity = severity;
@@ -148,6 +177,53 @@ pub fn analyze_with_rules(
     };
     apply_ignores(score, config, &mut report);
     Ok(report)
+}
+
+/// Check each rule's options at every scope, and reject options on rules
+/// that are not built in: plugin options belong in `plugins.<id>.options`.
+fn validate_options(config: &Config, rules: &[&dyn Rule]) -> Result<(), ConfigError> {
+    let invalid = |rule: &str, scope: String, message: String| ConfigError::InvalidOptions {
+        rule: rule.to_owned(),
+        scope,
+        message,
+    };
+    let has_options = |setting: &crate::config::RuleSetting| !setting.options.is_null();
+    let mut scopes = vec![None];
+    scopes.extend(config.parts.keys().map(|id| Some(id.as_str())));
+    for rule in rules {
+        for part in &scopes {
+            rule.validate_options(&config.raw_options(rule.id(), *part))
+                .map_err(|message| {
+                    invalid(
+                        rule.id(),
+                        part.map_or_else(String::new, |id| format!(" in part {id:?}")),
+                        message,
+                    )
+                })?;
+        }
+    }
+    let known = |id: &str| rules.iter().any(|rule| rule.id() == id);
+    for (id, setting) in &config.rules {
+        if has_options(setting) && !known(id) {
+            return Err(invalid(
+                id,
+                String::new(),
+                "options for plugins belong in plugins.<id>.options".to_owned(),
+            ));
+        }
+    }
+    for (part, part_config) in &config.parts {
+        for (id, setting) in &part_config.rules {
+            if has_options(setting) && !known(id) {
+                return Err(invalid(
+                    id,
+                    format!(" in part {part:?}"),
+                    "options for plugins belong in plugins.<id>.options".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Keep ignored findings visible and report stale or unmatched entries.

@@ -116,7 +116,12 @@ fn pairs_glissandi_and_preserves_exact_tuplet_duration() {
         (part.glissandi[0].start_midi, part.glissandi[0].end_midi),
         (48, 55)
     );
-    let report = scorelint_core::analyze(&score, &Default::default()).unwrap();
+    let mut config = scorelint_core::Config::default();
+    config.rules.insert(
+        "orchestral/trombone-glissando".to_owned(),
+        scorelint_core::Level::Info.into(),
+    );
+    let report = scorelint_core::analyze(&score, &config).unwrap();
     assert!(report
         .findings
         .iter()

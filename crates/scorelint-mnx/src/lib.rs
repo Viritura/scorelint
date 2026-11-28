@@ -278,6 +278,10 @@ fn clefs(
             -32,
             32,
         )? as i32;
+        let octave = match clef.get("octave") {
+            Some(raw) => bounded_integer(raw, &format!("{clef_path}/octave"), -3, 3)? as i8,
+            None => 0,
+        };
         let staff = staff(positioned, &at, 1)?;
         let start = match positioned.get("position") {
             Some(pos) => fraction(
@@ -299,6 +303,7 @@ fn clefs(
         result.push(ClefChange {
             sign: sign.to_owned(),
             staff_position: position,
+            octave,
             staff,
             start,
             location,
