@@ -573,6 +573,8 @@ fn note(
         full_measure_rest,
         rhythm_known,
         arpeggiated,
+        voice_order: None,
+        visible: Some(node.attribute("print-object") != Some("no")),
         notes,
     };
     if chord {

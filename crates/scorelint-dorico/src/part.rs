@@ -299,6 +299,8 @@ impl Builder<'_, '_, '_> {
                     full_measure_rest: bar_rest,
                     rhythm_known: false,
                     arpeggiated: false,
+                    voice_order: None,
+                    visible: None,
                     notes,
                 });
             }

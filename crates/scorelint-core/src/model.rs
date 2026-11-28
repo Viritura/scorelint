@@ -40,6 +40,8 @@ pub enum Fact {
     Clef,
     Beams,
     Glissandi,
+    /// Voice order and event visibility.
+    Voices,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -214,6 +216,13 @@ pub struct Event {
     pub rhythm_known: bool,
     #[serde(default)]
     pub arpeggiated: bool,
+    /// Rank of the voice on its staff, with 1 for the primary voice, when the
+    /// source orders voices rather than labelling them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_order: Option<u32>,
+    /// Whether the event is printed, when the source records visibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
     pub notes: Vec<Note>,
 }
 

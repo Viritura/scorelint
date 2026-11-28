@@ -7,6 +7,7 @@ mod stops;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod trombone;
+mod voices;
 
 use std::collections::BTreeSet;
 
@@ -74,6 +75,8 @@ pub fn builtin_rules() -> Vec<Box<dyn Rule>> {
         Box::new(spelling::ChromaticRule),
         Box::new(spelling::ChurnRule),
         Box::new(spelling::AugmentedSecondRule),
+        Box::new(voices::SecondaryWithoutPrimaryRule),
+        Box::new(voices::StrayRestRule),
     ]
 }
 

@@ -248,6 +248,8 @@ impl Voice {
             full_measure_rest,
             rhythm_known: true,
             arpeggiated: child(node, "Arpeggio").is_some(),
+            voice_order: Some(self.index as u32 + 1),
+            visible: Some(optional_text(node, "visible").as_deref() != Some("0")),
             notes,
         };
         if !grace {

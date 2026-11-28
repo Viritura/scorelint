@@ -74,6 +74,8 @@ pub fn event(selector: &str, voice: &str, start: Time, duration: Time, pitches: 
         full_measure_rest: false,
         rhythm_known: true,
         arpeggiated: false,
+        voice_order: None,
+        visible: None,
         notes: pitches
             .iter()
             .map(|pitch| Note {

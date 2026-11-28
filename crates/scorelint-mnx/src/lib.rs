@@ -692,6 +692,8 @@ fn parse_part(
                         full_measure_rest: true,
                         rhythm_known: true,
                         arpeggiated: false,
+                        voice_order: None,
+                        visible: None,
                         notes: Vec::new(),
                     });
                 } else {

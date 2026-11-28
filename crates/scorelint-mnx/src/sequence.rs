@@ -262,6 +262,8 @@ fn event(
         full_measure_rest: false,
         rhythm_known: true,
         arpeggiated: false,
+        voice_order: None,
+        visible: None,
         notes,
     })
 }
@@ -320,6 +322,8 @@ pub fn content(
                     full_measure_rest: false,
                     rhythm_known: true,
                     arpeggiated: false,
+                    voice_order: None,
+                    visible: None,
                     notes: Vec::new(),
                 });
                 position = add(position, duration, &item_path)?;
@@ -398,6 +402,8 @@ pub fn content(
                     full_measure_rest: false,
                     rhythm_known: false,
                     arpeggiated: false,
+                    voice_order: None,
+                    visible: None,
                     notes: Vec::new(),
                 });
                 position = add(position, duration, &item_path)?;

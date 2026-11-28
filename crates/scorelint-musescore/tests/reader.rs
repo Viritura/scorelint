@@ -258,3 +258,38 @@ fn reads_the_main_score_from_a_compressed_archive() {
     corrupt[data + 100] ^= 1;
     assert!(parse_mscz(&corrupt, Some("piece.mscz")).is_err());
 }
+
+#[test]
+fn voice_order_and_rest_visibility_drive_voice_rules() {
+    let quarter_rest = "<Rest><durationType>quarter</durationType></Rest>";
+    let hidden_rest = "<Rest><visible>0</visible><durationType>quarter</durationType></Rest>";
+    let notes = chord("whole", &note(60, 14, ""));
+    // Measures 1-2: notes only in voice 2. Measure 3: a stray visible rest in
+    // voice 2. Measure 4: a hidden voice 2 rest.
+    let measures = [
+        format!("<voice>{START}{REST}</voice><voice>{notes}</voice>"),
+        format!("<voice>{REST}</voice><voice>{notes}</voice>"),
+        format!("<voice>{notes}</voice><voice>{quarter_rest}</voice>"),
+        format!("<voice>{notes}</voice><voice>{hidden_rest}</voice>"),
+    ];
+    let measures: String = measures
+        .iter()
+        .map(|m| format!("<Measure>{m}</Measure>"))
+        .collect();
+    let source = score("4.70", "", &[]).replace(
+        r#"<Staff id="1"></Staff>"#,
+        &format!(r#"<Staff id="1">{measures}</Staff>"#),
+    );
+    let parsed = parse_mscx(&source).unwrap();
+    let events = &parsed.parts[0].measures[3].events;
+    assert_eq!(events[1].voice_order, Some(2));
+    assert_eq!(events[1].visible, Some(false));
+    assert_eq!(
+        rule_findings(&parsed, "voice/secondary-without-primary"),
+        ["/museScore/Score/Staff[1]/Measure[1]/voice[2]/Chord[1]"]
+    );
+    assert_eq!(
+        rule_findings(&parsed, "voice/stray-rest"),
+        ["/museScore/Score/Staff[1]/Measure[3]/voice[2]/Rest[1]"]
+    );
+}
