@@ -65,7 +65,7 @@ chord should be divided.
 | Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
 | `instrument/transposition` | Compare the declared instrument and transposition against a chosen writing convention; recognize A and Bb clarinets as distinct and allow historical or ensemble overrides | INST, TRANS | check | prototype with `orchestra` and `brass-band` presets |
-| `instrument/transposed-key` | Compare the displayed and concert keys for a known transposition and pitch view; allow disabling for polytonal works | INST, TRANS, KEY | check | prototype; view and exceptions need work |
+| `instrument/transposed-key` | Compare the displayed and concert keys for a known transposition and pitch view; allow disabling for polytonal works | INST, TRANS, KEY | check | prototype; MuseScore pitch view read; exceptions need work |
 | `instrument/part-labeling` | Defer until a testable convention accounts for doubled parts and multi-instrument books such as Reed 1 | INST, NAME, PLAYER | deferred | deferred |
 | `instrument/change-consistency` | Compare clef and transposition with the configured convention for an explicitly associated instrument change, including changes represented across staves | INSTCHG, CLEF, TRANS | suggestion | P2 |
 | `instrument/score-order` | Compare the visible part order with a chosen ensemble preset, such as orchestral or band order | INST, ORDER | suggestion | P3 |

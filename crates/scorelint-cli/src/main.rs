@@ -76,7 +76,18 @@ fn parse(path: &std::path::Path, source: &[u8]) -> Result<Score, String> {
         "musicxml" | "xml" => {
             scorelint_musicxml::parse(text(source)?).map_err(|error| error.to_string())
         }
-        "mscx" => scorelint_musescore::parse_mscx(text(source)?).map_err(|error| error.to_string()),
+        "mscx" => {
+            // MuseScore's uncompressed folder format saves the style beside the score.
+            let style_path = path.with_file_name("score_style.mss");
+            let result = match fs::read_to_string(&style_path) {
+                Ok(style) => scorelint_musescore::parse_mscx_with_style(text(source)?, &style),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    scorelint_musescore::parse_mscx(text(source)?)
+                }
+                Err(error) => return Err(format!("cannot read {}: {error}", style_path.display())),
+            };
+            result.map_err(|error| error.to_string())
+        }
         "mscz" => {
             let name = path.file_name().and_then(|name| name.to_str());
             scorelint_musescore::parse_mscz(source, name).map_err(|error| error.to_string())

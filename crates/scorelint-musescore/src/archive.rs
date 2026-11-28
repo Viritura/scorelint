@@ -130,14 +130,31 @@ fn read(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, MuseScoreError> {
     Ok(content)
 }
 
+fn text(bytes: &[u8], entry: &Entry) -> Result<String, MuseScoreError> {
+    String::from_utf8(read(bytes, entry)?)
+        .map_err(|_| archive_error(format!("{} is not UTF-8", entry.name)))
+}
+
+/// The main score and the score's root-level style file, if any.
+pub(crate) struct MainScore {
+    pub(crate) entry: String,
+    pub(crate) text: String,
+    pub(crate) style: Option<String>,
+}
+
 /// Select the main score the way MuseScore does: the root-level `.mscx` named
 /// after the archive, otherwise the first root-level `.mscx`. Excerpts live in
 /// subfolders and are ignored.
 pub(crate) fn main_score(
     bytes: &[u8],
     archive_name: Option<&str>,
-) -> Result<(String, String), MuseScoreError> {
+) -> Result<MainScore, MuseScoreError> {
     let entries = entries(bytes)?;
+    let style = entries
+        .iter()
+        .find(|entry| entry.name == "score_style.mss")
+        .map(|entry| text(bytes, entry))
+        .transpose()?;
     let root_scores: Vec<_> = entries
         .iter()
         .filter(|entry| {
@@ -153,10 +170,11 @@ pub(crate) fn main_score(
         .and_then(|wanted| root_scores.iter().find(|entry| entry.name == wanted))
         .or_else(|| root_scores.first())
         .ok_or_else(|| archive_error("archive contains no root-level .mscx score"))?;
-    let content = read(bytes, entry)?;
-    let text = String::from_utf8(content)
-        .map_err(|_| archive_error(format!("{} is not UTF-8", entry.name)))?;
-    Ok((entry.name.clone(), text))
+    Ok(MainScore {
+        entry: entry.name.clone(),
+        text: text(bytes, entry)?,
+        style,
+    })
 }
 
 #[cfg(test)]

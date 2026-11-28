@@ -8,6 +8,7 @@ mod archive;
 mod beaming;
 mod ottava;
 mod parts;
+mod pitch_display;
 mod spanners;
 mod spelling;
 mod staff;
@@ -23,6 +24,7 @@ use scorelint_core::model::{
 use thiserror::Error;
 
 use parts::PartInfo;
+use pitch_display::PitchDisplay;
 use spanners::Spanners;
 use staff::StaffMeasure;
 use xml::{child, children, flag, invalid, optional_integer, Source};
@@ -85,18 +87,42 @@ impl Limits {
     }
 }
 
-/// Parse an uncompressed `.mscx` score.
+/// Parse an uncompressed `.mscx` score. Unless the score embeds its style, the
+/// pitch display is unknown; use [`parse_mscx_with_style`] when the
+/// `score_style.mss` saved beside it is available.
 pub fn parse_mscx(input: &str) -> Result<Score> {
     let hash = scorelint_core::model::source_sha256(input);
-    parse_document(input, &Source::new(input, None), hash)
+    parse_document(
+        input,
+        &Source::new(input, None),
+        hash,
+        PitchDisplay::Unknown,
+    )
+}
+
+/// Parse an uncompressed `.mscx` score with the text of its `score_style.mss`.
+pub fn parse_mscx_with_style(input: &str, style: &str) -> Result<Score> {
+    let hash = scorelint_core::model::source_sha256(input);
+    let display = pitch_display::from_style_file(style)?;
+    parse_document(input, &Source::new(input, None), hash, display)
 }
 
 /// Parse a compressed `.mscz` score. The archive name, if known, selects the
 /// main score when the archive holds several root-level `.mscx` files.
 pub fn parse_mscz(bytes: &[u8], archive_name: Option<&str>) -> Result<Score> {
-    let (entry, text) = archive::main_score(bytes, archive_name)?;
+    let main = archive::main_score(bytes, archive_name)?;
     let hash = scorelint_core::model::source_sha256_bytes(bytes);
-    parse_document(&text, &Source::new(&text, Some(entry)), hash)
+    // Without a style file MuseScore applies its default, transposed view.
+    let display = match &main.style {
+        Some(style) => pitch_display::from_style_file(style)?,
+        None => PitchDisplay::Transposed,
+    };
+    parse_document(
+        &main.text,
+        &Source::new(&main.text, Some(main.entry.clone())),
+        hash,
+        display,
+    )
 }
 
 fn version(root: Node<'_, '_>) -> Result<u32> {
@@ -142,9 +168,15 @@ pub(crate) struct Context<'a> {
     pub(crate) source: &'a Source,
     pub(crate) version: u32,
     pub(crate) labels: &'a [String],
+    pub(crate) pitch_display: PitchDisplay,
 }
 
-fn parse_document(text: &str, source: &Source, hash: String) -> Result<Score> {
+fn parse_document(
+    text: &str,
+    source: &Source,
+    hash: String,
+    display: PitchDisplay,
+) -> Result<Score> {
     let document = Document::parse(text)?;
     let root = document.root_element();
     if root.tag_name().name() != "museScore" {
@@ -152,6 +184,7 @@ fn parse_document(text: &str, source: &Source, hash: String) -> Result<Score> {
     }
     let version = version(root)?;
     let score = child(root, "Score").ok_or_else(|| invalid(root, "missing <Score>"))?;
+    let pitch_display = pitch_display::embedded(score).unwrap_or(display);
     let infos = parts::read(score, source)?;
     if infos.is_empty() {
         return Err(invalid(score, "score contains no parts"));
@@ -172,6 +205,7 @@ fn parse_document(text: &str, source: &Source, hash: String) -> Result<Score> {
         source,
         version,
         labels: &labels,
+        pitch_display,
     };
     let mut limits = Limits::default();
     let mut spanners = Spanners::default();

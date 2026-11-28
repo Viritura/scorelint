@@ -85,12 +85,33 @@ fn spells_written_pitch_and_key_for_a_transposing_instrument() {
     assert!(rule_findings(&parsed, "instrument/transposition").is_empty());
 }
 
+const TRANSPOSED_STYLE: &str = r#"<museScore version="4.70"><Style/></museScore>"#;
+const CONCERT_STYLE: &str =
+    r#"<museScore version="4.70"><Style><concertPitch>1</concertPitch></Style></museScore>"#;
+
+fn clarinet_score_with_style(voice: &str, style: &str) -> Score {
+    let clarinet = "<instrumentId>wind.reed.clarinet.bflat</instrumentId>\
+        <transposeDiatonic>-1</transposeDiatonic><transposeChromatic>-2</transposeChromatic>";
+    scorelint_musescore::parse_mscx_with_style(&score("4.70", clarinet, &[voice]), style).unwrap()
+}
+
+fn key_limitations(score: &Score) -> Vec<&str> {
+    score
+        .limitations
+        .iter()
+        .filter(|limitation| limitation.fact == Fact::Key)
+        .map(|limitation| limitation.message.as_str())
+        .collect()
+}
+
 #[test]
 fn reports_concert_key_signatures_on_transposing_staves() {
-    // Without actualKey, MuseScore displays the concert key on the clarinet staff.
-    let concert_only = clarinet_score(&format!(
-        "<KeySig><concertKey>-2</concertKey></KeySig>{START}{REST}"
-    ));
+    // In transposed view, a missing actualKey means MuseScore displays the
+    // concert key on the clarinet staff.
+    let concert_only = clarinet_score_with_style(
+        &format!("<KeySig><concertKey>-2</concertKey></KeySig>{START}{REST}"),
+        TRANSPOSED_STYLE,
+    );
     assert_eq!(
         concert_only.parts[0].measures[0].written_key_fifths,
         Some(-2)
@@ -101,10 +122,63 @@ fn reports_concert_key_signatures_on_transposing_staves() {
     );
 
     // With no key signature at all, the staff shows concert C instead of D major.
-    let missing = clarinet_score(&format!("{START}{REST}"));
+    let missing = clarinet_score_with_style(&format!("{START}{REST}"), TRANSPOSED_STYLE);
     assert_eq!(
         rule_findings(&missing, "instrument/transposed-key"),
         ["/museScore/Score/Staff[1]/Measure[1]"]
+    );
+}
+
+#[test]
+fn concert_pitch_view_derives_written_keys_instead_of_flagging_them() {
+    // Concert-pitch saves never store actualKey; MuseScore derives the written
+    // key, so Bb major concert is C major for the clarinet.
+    let concert_key = format!("<KeySig><concertKey>-2</concertKey></KeySig>{START}{REST}");
+    let parsed = clarinet_score_with_style(&concert_key, CONCERT_STYLE);
+    assert_eq!(parsed.parts[0].measures[0].written_key_fifths, Some(0));
+    assert!(rule_findings(&parsed, "instrument/transposed-key").is_empty());
+    assert!(key_limitations(&parsed)
+        .iter()
+        .any(|message| message.contains("concert-pitch view")));
+
+    // Five flats concert is three flats written, as in an orchestral full score.
+    let flats = format!("<KeySig><concertKey>-5</concertKey></KeySig>{START}{REST}");
+    let parsed = clarinet_score_with_style(&flats, CONCERT_STYLE);
+    assert_eq!(parsed.parts[0].measures[0].written_key_fifths, Some(-3));
+    assert!(rule_findings(&parsed, "instrument/transposed-key").is_empty());
+
+    // An embedded style takes precedence over the separate style file.
+    let embedded = score(
+        "4.70",
+        "<transposeDiatonic>-1</transposeDiatonic><transposeChromatic>-2</transposeChromatic>",
+        &[&flats],
+    )
+    .replace(
+        "<Score>",
+        "<Score><Style><concertPitch>1</concertPitch></Style>",
+    );
+    let parsed = scorelint_musescore::parse_mscx_with_style(&embedded, TRANSPOSED_STYLE).unwrap();
+    assert!(rule_findings(&parsed, "instrument/transposed-key").is_empty());
+}
+
+#[test]
+fn unknown_pitch_display_trusts_only_stored_written_keys() {
+    let concert_only = clarinet_score(&format!(
+        "<KeySig><concertKey>-2</concertKey></KeySig>{START}{REST}"
+    ));
+    assert_eq!(concert_only.parts[0].measures[0].written_key_fifths, None);
+    assert!(rule_findings(&concert_only, "instrument/transposed-key").is_empty());
+    assert!(key_limitations(&concert_only)
+        .iter()
+        .any(|message| message.contains("pitch display is unknown")));
+
+    // actualKey is only stored in transposed view, so a wrong one is reported.
+    let wrong_actual = clarinet_score(&format!(
+        "<KeySig><concertKey>-2</concertKey><actualKey>1</actualKey></KeySig>{START}{REST}"
+    ));
+    assert_eq!(
+        rule_findings(&wrong_actual, "instrument/transposed-key"),
+        ["/museScore/Score/Staff[1]/Measure[1]/voice[1]/KeySig[1]"]
     );
 }
 
@@ -273,6 +347,27 @@ fn reads_the_main_score_from_a_compressed_archive() {
         .unwrap();
     corrupt[data + 100] ^= 1;
     assert!(parse_mscz(&corrupt, Some("piece.mscz")).is_err());
+}
+
+#[test]
+fn reads_the_pitch_display_from_the_archive_style() {
+    let clarinet = "<instrumentId>wind.reed.clarinet.bflat</instrumentId>\
+        <transposeDiatonic>-1</transposeDiatonic><transposeChromatic>-2</transposeChromatic>";
+    let voice = format!("<KeySig><concertKey>-2</concertKey></KeySig>{START}{REST}");
+    let main = score("4.70", clarinet, &[&voice]);
+    let findings = |style: &str| {
+        let archive = stored_zip(&[
+            ("score_style.mss", style.as_bytes()),
+            ("piece.mscx", main.as_bytes()),
+        ]);
+        rule_findings(
+            &parse_mscz(&archive, Some("piece.mscz")).unwrap(),
+            "instrument/transposed-key",
+        )
+        .len()
+    };
+    assert_eq!(findings(CONCERT_STYLE), 0);
+    assert_eq!(findings(TRANSPOSED_STYLE), 1);
 }
 
 #[test]

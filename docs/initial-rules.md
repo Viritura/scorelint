@@ -87,6 +87,13 @@ each `{ "diatonic": n, "chromatic": n }` from written to concert pitch.
 These keep their prototype behavior. Disable `instrument/transposed-key` for
 polytonal works. Ranges remain configurable per part.
 
+MuseScore stores written keys of transposing staves only for scores saved in
+transposed view. The reader takes the pitch display from `score_style.mss` in a
+`.mscz`, an embedded `<Style>`, or, in the CLI, a `score_style.mss` beside a
+`.mscx`. In concert-pitch view, written keys are derived from the transposition
+and not checked. Without style information, only stored `actualKey` values are
+checked. Both cases are reported as incomplete key coverage.
+
 ## Notation
 
 ### `rhythm/strong-boundary` and `rhythm/beam-boundary` (suggestion, info)

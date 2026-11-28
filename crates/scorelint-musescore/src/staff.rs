@@ -3,12 +3,13 @@
 
 use roxmltree::Node;
 use scorelint_core::model::{
-    BeamGroup, ClefChange, Event, Fact, KeySignature, Meter, SourceLocation,
+    BeamGroup, ClefChange, Event, Fact, KeySignature, Meter, SourceLocation, Transposition,
 };
 use scorelint_core::Time;
 
 use crate::ottava::Ottavas;
 use crate::parts::{PartInfo, StaffGroup};
+use crate::pitch_display::PitchDisplay;
 use crate::spanners::Spanners;
 use crate::spelling::{clef, ClefKind};
 use crate::voice::{Env, Voice};
@@ -78,11 +79,65 @@ impl Scope<'_, '_> {
     }
 }
 
-/// A key signature as MuseScore displays it on one staff.
+/// A key signature element as MuseScore stores it.
+#[derive(Clone, Copy)]
+struct StoredKey {
+    concert: Option<i16>,
+    /// The displayed key, stored only when it differs from the concert key.
+    actual: Option<i16>,
+}
+
+/// A key signature as the written (transposed) view shows it on one staff.
 #[derive(Clone, Copy)]
 struct ShownKey {
     concert: Option<i16>,
-    written: i16,
+    written: Option<i16>,
+    /// The stored data describes the written view, so it can be checked.
+    verifiable: bool,
+}
+
+fn transposes_keys(transposition: Transposition) -> bool {
+    transposition.chromatic.rem_euclid(12) != 0
+}
+
+/// The written key MuseScore derives from a concert key, when no enharmonic
+/// preference could change it. Keys of five or more accidentals have an
+/// equivalent that the part's sharp/flat preference may select instead.
+fn derived_written_key(concert: i16, transposition: Transposition) -> Option<i16> {
+    let key = (transposition.written_key(concert) + 6).rem_euclid(12) - 6;
+    (key.abs() <= 4).then_some(key)
+}
+
+fn resolve_key(stored: StoredKey, display: PitchDisplay, transposition: Transposition) -> ShownKey {
+    let shown = |written, verifiable| ShownKey {
+        concert: stored.concert,
+        written,
+        verifiable,
+    };
+    match (stored.concert, stored.actual) {
+        // MuseScore stores `actualKey` only in transposed view.
+        (_, Some(actual)) => shown(Some(actual), true),
+        (None, None) => shown(Some(0), true),
+        (Some(concert), None) if !transposes_keys(transposition) => shown(Some(concert), true),
+        (Some(concert), None) => match display {
+            PitchDisplay::Transposed => shown(Some(concert), true),
+            PitchDisplay::Concert => shown(derived_written_key(concert, transposition), false),
+            PitchDisplay::Unknown => shown(None, false),
+        },
+    }
+}
+
+fn unverifiable_key_message(display: PitchDisplay) -> &'static str {
+    match display {
+        PitchDisplay::Unknown => {
+            "The pitch display is unknown without score_style.mss, so keys stored at concert \
+             pitch on transposing staves are not checked"
+        }
+        _ => {
+            "Written keys of transposing staves are derived by MuseScore in concert-pitch view \
+             and are not checked"
+        }
+    }
 }
 
 /// Signatures and transposition in effect on a staff.
@@ -90,6 +145,7 @@ struct State {
     meter: Option<Meter>,
     key: Option<ShownKey>,
     chromatic: i16,
+    diatonic: i16,
     clef: Option<String>,
     /// The staff default clef was assumed and no explicit clef replaced it yet.
     default_clef: bool,
@@ -147,13 +203,13 @@ fn meter(node: Node<'_, '_>, at: &SourceLocation, limits: &mut Limits) -> Result
     }))
 }
 
-/// MuseScore shows `actualKey` when present and otherwise the concert key
-/// itself, untransposed, even on transposing staves.
-fn shown_key(
+/// MuseScore stores the concert key and, when the displayed key differs, the
+/// displayed key as `actualKey`.
+fn stored_key(
     node: Node<'_, '_>,
     at: &SourceLocation,
     limits: &mut Limits,
-) -> Result<Option<ShownKey>> {
+) -> Result<Option<StoredKey>> {
     if flag(node, "custom") || optional_text(node, "mode").as_deref() == Some("none") {
         limits.add(
             Fact::Key,
@@ -164,28 +220,37 @@ fn shown_key(
     }
     let actual = optional_integer(node, "actualKey", -7, 7)?.map(|key| key as i16);
     let key = match optional_integer(node, "concertKey", -7, 7)? {
-        Some(concert) => ShownKey {
+        Some(concert) => StoredKey {
             concert: Some(concert as i16),
-            written: actual.unwrap_or(concert as i16),
+            actual,
         },
         // Legacy `accidental` stores the written key; MuseScore derives the
         // concert key from it, which Scorelint does not guess.
-        None => ShownKey {
+        None => StoredKey {
             concert: None,
-            written: actual
-                .or(optional_integer(node, "accidental", -7, 7)?.map(|key| key as i16))
-                .unwrap_or(0),
+            actual: Some(
+                actual
+                    .or(optional_integer(node, "accidental", -7, 7)?.map(|key| key as i16))
+                    .unwrap_or(0),
+            ),
         },
     };
     Ok(Some(key))
 }
 
 impl State {
+    fn transposition(&self) -> Transposition {
+        Transposition {
+            diatonic: self.diatonic,
+            chromatic: self.chromatic,
+        }
+    }
+
     fn written_key(&self, group: StaffGroup) -> Option<i16> {
         if group == StaffGroup::Percussion {
             return None;
         }
-        self.key.map(|key| key.written)
+        self.key.and_then(|key| key.written)
     }
 }
 
@@ -325,16 +390,21 @@ impl Reader<'_, '_, '_> {
         let Some(place) = self.signature(node, offset, &at, Fact::Key, limits) else {
             return Ok(());
         };
-        let value = shown_key(node, &at, limits)?;
+        let stored = stored_key(node, &at, limits)?;
+        let display = self.scope.context.pitch_display;
+        let value = stored.map(|stored| resolve_key(stored, display, self.state.transposition()));
         if let (Some(key), StaffGroup::Pitched) = (value, self.scope.staff.group()) {
-            self.out.key_signatures.push(KeySignature {
-                staff: self.scope.staff.local,
-                start: offset,
-                written_fifths: key.written,
-                concert_fifths: key.concert,
-                implicit: false,
-                location: at,
-            });
+            match key.written {
+                Some(written) if key.verifiable => self.out.key_signatures.push(KeySignature {
+                    staff: self.scope.staff.local,
+                    start: offset,
+                    written_fifths: written,
+                    concert_fifths: key.concert,
+                    implicit: false,
+                    location: at,
+                }),
+                _ => limits.add(Fact::Key, unverifiable_key_message(display), at),
+            }
         }
         match place {
             Placement::Start => {
@@ -365,6 +435,8 @@ impl Reader<'_, '_, '_> {
         if let Some(instrument) = child(node, "Instrument") {
             self.state.chromatic =
                 optional_integer(instrument, "transposeChromatic", -48, 48)?.unwrap_or(0) as i16;
+            self.state.diatonic =
+                optional_integer(instrument, "transposeDiatonic", -48, 48)?.unwrap_or(0) as i16;
         }
         Ok(())
     }
@@ -444,17 +516,28 @@ pub(crate) fn read(
     limits: &mut Limits,
 ) -> Result<StaffRead> {
     let info = &staff.part.staves[staff.local as usize - 1];
+    let transposition = Transposition {
+        diatonic: staff.part.transpose_diatonic,
+        chromatic: staff.part.transpose_chromatic,
+    };
+    // Without a key signature element, MuseScore stores concert C.
+    let opening_key = resolve_key(
+        StoredKey {
+            concert: Some(0),
+            actual: None,
+        },
+        context.pitch_display,
+        transposition,
+    );
     let mut state = State {
         meter: Some(Meter {
             count: 4,
             unit: 4,
             groups: Vec::new(),
         }),
-        key: Some(ShownKey {
-            concert: Some(0),
-            written: 0,
-        }),
-        chromatic: staff.part.transpose_chromatic,
+        key: Some(opening_key),
+        chromatic: transposition.chromatic,
+        diatonic: transposition.diatonic,
         clef: None,
         default_clef: true,
         pending_meter: None,
@@ -546,17 +629,24 @@ pub(crate) fn read(
             location.measure_index = Some(0);
             location.staff = Some(staff.local);
             location.offset = Some(Time::from_integer(0));
-            out.key_signatures.insert(
-                0,
-                KeySignature {
-                    staff: staff.local,
-                    start: Time::from_integer(0),
-                    written_fifths: 0,
-                    concert_fifths: Some(0),
-                    implicit: true,
+            match opening_key.written {
+                Some(written) if opening_key.verifiable => out.key_signatures.insert(
+                    0,
+                    KeySignature {
+                        staff: staff.local,
+                        start: Time::from_integer(0),
+                        written_fifths: written,
+                        concert_fifths: Some(0),
+                        implicit: true,
+                        location,
+                    },
+                ),
+                _ => limits.add(
+                    Fact::Key,
+                    unverifiable_key_message(context.pitch_display),
                     location,
-                },
-            );
+                ),
+            }
         }
         if let Some(length) = explicit_length {
             if out.meter.as_ref().map(Meter::length) != Some(length) {

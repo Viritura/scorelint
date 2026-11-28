@@ -68,24 +68,29 @@ Spike results (finding counts; native and MNX agree exactly everywhere):
 | Touhou | R5 | 3331 | 3331 | **5032** (see below) |
 | Hyrule, Touhou, Dorico | R1, R2, R4 | equal | equal | equal |
 
-**Correction.** An earlier version of this report called the 1,701 extra
-Touhou findings false. They are not. Touhou's `KeySig` elements on transposing
-staves store only `<concertKey>`, with no `<actualKey>`. MuseScore displays
-`actualKey` when present and otherwise the concert key untransposed
-(`TRead` maps `concertKey` to `Key::setConcertKey`, which sets the displayed key
-too), so the printed clarinet, horn, sax and trumpet parts really do show
-concert keys with written naturals. The MusicXML export was faithful. The
-native reader and the MNX path were wrong: both derived written keys from the
-part transposition and so hid a genuine score setup error. Hyrule, saved
-normally, stores both keys and is unaffected.
+**Correction (second).** An earlier version of this report concluded that
+Touhou's transposing staves show concert keys by mistake. They do not. Touhou
+is saved in concert-pitch view (`<concertPitch>1</concertPitch>` in
+`score_style.mss`). MuseScore writes `<actualKey>` only when the displayed key
+differs from the concert key (`TWrite::write(const KeySig*)`), and in
+concert-pitch view they never differ, so the full score stores no written keys
+for transposing staves. MuseScore derives them from the instrument
+transposition when the view is toggled. The separately stored parts confirm
+this: the B-flat clarinet part, saved in transposed view, stores
+`<concertKey>-5</concertKey><actualKey>-3</actualKey>`, and all eight affected
+parts have correctly transposed keys. The 1,701 extra MusicXML findings and the
+64 `instrument/transposed-key` warnings reflected the concert-pitch view, not a
+score setup error.
 
-The native reader now records the displayed key and the concert key
-separately, and the new `instrument/transposed-key` rule reports the 64 Touhou
-key signatures concerned (`feat/instrument-setup`). MNX cannot express this
-error at all, because it stores one concert key per measure. The two other
-MusicXML differences are exporter conventions, not user errors: MuseScore
-writes a straight glissando as `<slide>`, and its instrument template maps
-section strings to `strings.group`.
+The native reader now reads the pitch display from `score_style.mss` (or an
+embedded `<Style>`). In concert-pitch view it derives written keys for
+transposing staves instead of checking them, and reports that as incomplete
+coverage. When the display is unknown, as for a bare `.mscx` without its style
+file, only stored `actualKey` values are checked. MNX stores one concert key per
+measure and so has no separate written key to check. The two other MusicXML
+differences are exporter conventions, not user errors: MuseScore writes a
+straight glissando as `<slide>`, and its instrument template maps section
+strings to `strings.group`.
 
 Other defects found on the way:
 
