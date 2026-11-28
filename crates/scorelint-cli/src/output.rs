@@ -1,6 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use scorelint_core::{Confidence, CoverageStatus, Severity};
+use scorelint_core::{Confidence, CoverageStatus, Finding, Severity};
 use serde_json::{json, Value};
 
 use crate::Output;
@@ -82,8 +82,42 @@ pub fn text(output: &Output) {
         }
         if file.report.findings.is_empty() {
             println!("  No findings. Check coverage above before interpreting this as complete.");
+        } else {
+            for line in summary(&file.report.findings) {
+                println!("  {line}");
+            }
         }
     }
+}
+
+/// One line per rule with its finding count, split by confidence when rated.
+fn summary(findings: &[Finding]) -> Vec<String> {
+    let mut rules: BTreeMap<&str, [usize; 4]> = BTreeMap::new();
+    for finding in findings {
+        let slot = match finding.confidence {
+            Some(Confidence::High) => 0,
+            Some(Confidence::Medium) => 1,
+            Some(Confidence::Low) => 2,
+            None => 3,
+        };
+        rules.entry(&finding.rule_id).or_default()[slot] += 1;
+    }
+    let mut lines = vec![format!("Summary: {} findings", findings.len())];
+    for (rule, counts) in rules {
+        let total: usize = counts.iter().sum();
+        let rated: Vec<String> = ["high", "medium", "low"]
+            .iter()
+            .zip(counts)
+            .filter(|(_, count)| *count > 0)
+            .map(|(name, count)| format!("{count} {name}"))
+            .collect();
+        if rated.is_empty() {
+            lines.push(format!("  {rule}: {total}"));
+        } else {
+            lines.push(format!("  {rule}: {total} ({})", rated.join(", ")));
+        }
+    }
+    lines
 }
 
 fn confidence_name(confidence: Confidence) -> &'static str {
@@ -233,7 +267,9 @@ pub fn sarif(output: &Output) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::compact_reasons;
+    use scorelint_core::{Confidence, Finding, SourceLocation};
+
+    use super::{compact_reasons, summary};
 
     #[test]
     fn merges_reasons_shared_by_parts() {
@@ -247,6 +283,29 @@ mod tests {
         assert_eq!(
             compact_reasons(&reasons),
             ["general note", "chords skipped (P1, P2)", "P3: other"]
+        );
+    }
+
+    #[test]
+    fn summarizes_findings_by_rule_and_confidence() {
+        let finding = |rule: &str, confidence| {
+            let mut finding = Finding::new(rule, "test", "", SourceLocation::new("m1"));
+            finding.confidence = confidence;
+            finding
+        };
+        let findings = [
+            finding("spelling/x", Some(Confidence::Low)),
+            finding("clef/y", None),
+            finding("spelling/x", Some(Confidence::High)),
+            finding("spelling/x", Some(Confidence::Low)),
+        ];
+        assert_eq!(
+            summary(&findings),
+            [
+                "Summary: 4 findings",
+                "  clef/y: 1",
+                "  spelling/x: 3 (1 high, 2 low)"
+            ]
         );
     }
 }
