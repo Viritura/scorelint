@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 scorelint-core = { version = "0.1.0", path = "../scorelint-core" }
+scorelint-rules = { version = "0.1.0", path = "../scorelint-rules" }
 scorelint-dorico = { version = "0.1.0", path = "../scorelint-dorico" }
 scorelint-mnx = { version = "0.1.0", path = "../scorelint-mnx" }
 scorelint-musescore = { version = "0.1.0", path = "../scorelint-musescore" }

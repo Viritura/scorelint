@@ -2,7 +2,7 @@
 
 These cases define the first version's rules before the query layer is
 formalized. Each rule has a finding, an intentional non-finding, and an
-unavailable-data case. Tests in `scorelint-core` exercise them with small
+unavailable-data case. Tests in `scorelint-rules` exercise them with small
 scores, and adapter tests check that MuseScore and MNX supply the facts.
 See [the rule catalog](rule-catalog.md) for candidates outside this scope.
 

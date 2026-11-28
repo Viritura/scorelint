@@ -215,8 +215,23 @@ pass any JSON filename with `--config`.
 
 ## Extending rules
 
-Rust hosts can implement the `scorelint_core::Rule` trait and call
-`analyze_with_rules`. The CLI also supports a versioned JSON protocol for
+All built-in checks live in [the `scorelint-rules` crate](crates/scorelint-rules)
+and use only the public `scorelint-core` API. Core owns the score model,
+configuration, diagnostics, and rule runner; it does not register built-in
+rules. The CLI and WASM bridge select the same default rule pack.
+
+Rust hosts can call `scorelint_rules::analyze` for that pack, or implement
+`scorelint_core::Rule` and compose their rules with
+`scorelint_rules::builtin_rules` through `scorelint_core::analyze_with_rules`.
+Individual built-in rule types are also public, so a host can select a subset.
+The typed option validator is public at `scorelint_core::rules::validate_typed`.
+The API remains experimental and can evolve as the query layer is developed.
+Existing Rust callers should replace `scorelint_core::analyze` with
+`scorelint_rules::analyze`; `builtin_rules` has moved to the rule crate as well.
+Preset defaults for unselected rules are ignored by the runner, but explicit
+configuration for an unregistered rule remains an error.
+
+The CLI also supports a versioned JSON protocol for
 external rule executables, demonstrated by
 [the example plugin](crates/scorelint-example-plugin). Build it and put the
 resulting executable on `PATH`, then run:

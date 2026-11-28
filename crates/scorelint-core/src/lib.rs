@@ -1,4 +1,4 @@
-//! Format-independent score model, diagnostics, and musical checks.
+//! Format-independent score model, configuration, diagnostics, and rule engine.
 
 pub mod clef;
 pub mod config;
@@ -13,4 +13,4 @@ pub mod rules;
 pub use config::{Config, Level, PartConfig, PluginConfig, RuleSetting};
 pub use diagnostic::{Coverage, CoverageStatus, Finding, Report, Severity, Suggestion};
 pub use model::{Fact, Limitation, Score, SourceLocation, Time};
-pub use rules::{analyze, builtin_rules, AnalysisError, Rule, RuleResult};
+pub use rules::{analyze_with_rules, AnalysisError, Rule, RuleResult};

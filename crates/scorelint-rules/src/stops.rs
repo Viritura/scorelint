@@ -1,8 +1,8 @@
-use crate::config::{Config, Level};
-use crate::diagnostic::Finding;
-use crate::model::{EventKind, Fact, Score};
+use scorelint_core::config::{Config, Level};
+use scorelint_core::diagnostic::Finding;
+use scorelint_core::model::{EventKind, Fact, Score};
 
-use super::{Rule, RuleResult};
+use scorelint_core::{Rule, RuleResult};
 
 pub struct StringStopsRule;
 const ID: &str = "orchestral/string-stops";

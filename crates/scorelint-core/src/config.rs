@@ -251,7 +251,7 @@ impl Config {
         options
     }
 
-    /// Typed options; call only after [`crate::rules::analyze`] validated them.
+    /// Typed options; call only after [`crate::analyze_with_rules`] validated them.
     pub fn options<T: DeserializeOwned + Default>(&self, rule: &str, part: Option<&str>) -> T {
         match self.raw_options(rule, part) {
             Value::Null => T::default(),

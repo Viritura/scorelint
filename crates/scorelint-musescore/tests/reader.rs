@@ -52,7 +52,7 @@ fn clarinet_score(voice: &str) -> Score {
 }
 
 fn rule_findings(score: &Score, rule: &str) -> Vec<String> {
-    scorelint_core::analyze(score, &Default::default())
+    scorelint_rules::analyze(score, &Default::default())
         .unwrap()
         .findings
         .into_iter()

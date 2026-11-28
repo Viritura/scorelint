@@ -3,11 +3,12 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::config::{Config, Level};
-use crate::diagnostic::Finding;
-use crate::model::{Event, EventKind, Fact, Part, Score};
+use scorelint_core::config::{Config, Level};
+use scorelint_core::diagnostic::Finding;
+use scorelint_core::model::{Event, EventKind, Fact, Part, Score};
 
-use super::{validate_typed, Rule, RuleResult};
+use scorelint_core::rules::validate_typed;
+use scorelint_core::{Rule, RuleResult};
 
 pub struct SecondaryWithoutPrimaryRule;
 pub struct StrayRestRule;
@@ -210,12 +211,12 @@ impl Rule for StrayRestRule {
 
 #[cfg(test)]
 mod tests {
-    use crate::config::Config;
-    use crate::model::{Event, Measure};
-    use crate::pitch::{Pitch, Step};
-    use crate::rules::analyze;
-    use crate::rules::test_support::{event, measure, part, score};
-    use crate::{CoverageStatus, Time};
+    use crate::analyze;
+    use crate::test_support::{event, measure, part, score};
+    use scorelint_core::config::Config;
+    use scorelint_core::model::{Event, Measure};
+    use scorelint_core::pitch::{Pitch, Step};
+    use scorelint_core::{CoverageStatus, Time};
 
     const C4: Pitch = Pitch {
         step: Step::C,

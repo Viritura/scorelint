@@ -57,7 +57,7 @@ fn handles_written_pitch_transposition_chords_and_multiple_voices() {
             chromatic: -2
         })
     );
-    let report = scorelint_core::analyze(&score, &Default::default()).unwrap();
+    let report = scorelint_rules::analyze(&score, &Default::default()).unwrap();
     assert!(!report
         .findings
         .iter()
@@ -80,7 +80,7 @@ fn reports_a_transposition_that_does_not_match_the_instrument() {
       </measure></part>
     </score-partwise>"#;
     let score = scorelint_musicxml::parse(input).unwrap();
-    let report = scorelint_core::analyze(&score, &Default::default()).unwrap();
+    let report = scorelint_rules::analyze(&score, &Default::default()).unwrap();
     assert!(report
         .findings
         .iter()
@@ -121,7 +121,7 @@ fn pairs_glissandi_and_preserves_exact_tuplet_duration() {
         "orchestral/trombone-glissando".to_owned(),
         scorelint_core::Level::Info.into(),
     );
-    let report = scorelint_core::analyze(&score, &config).unwrap();
+    let report = scorelint_rules::analyze(&score, &config).unwrap();
     assert!(report
         .findings
         .iter()
@@ -189,7 +189,7 @@ fn mismatched_notated_value_is_not_analyzed_as_a_confident_rhythm() {
     let score = scorelint_musicxml::parse(input).unwrap();
     assert!(score.parts[0].measures[0].events[0].rhythm_known);
     assert!(!score.parts[0].measures[0].events[1].rhythm_known);
-    let report = scorelint_core::analyze(&score, &Default::default()).unwrap();
+    let report = scorelint_rules::analyze(&score, &Default::default()).unwrap();
     assert!(!report
         .findings
         .iter()
@@ -213,7 +213,7 @@ fn ties_paired_by_pitch_leave_tie_pitch_not_checked() {
       </measure></part>
     </score-partwise>"#;
     let score = scorelint_musicxml::parse(input).unwrap();
-    let report = scorelint_core::analyze(&score, &Default::default()).unwrap();
+    let report = scorelint_rules::analyze(&score, &Default::default()).unwrap();
     let coverage = report
         .coverage
         .iter()

@@ -3,11 +3,12 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::config::{Config, Level};
-use crate::diagnostic::Finding;
-use crate::model::{Fact, Score, Transposition};
+use scorelint_core::config::{Config, Level};
+use scorelint_core::diagnostic::Finding;
+use scorelint_core::model::{Fact, Score, Transposition};
 
-use super::{validate_typed, Rule, RuleResult};
+use scorelint_core::rules::validate_typed;
+use scorelint_core::{Rule, RuleResult};
 
 pub struct TransposedKeyRule;
 pub struct TranspositionRule;
@@ -242,7 +243,10 @@ impl Rule for TranspositionRule {
             finding.assumptions.push(source.to_owned());
             finding.assumptions.push(format!(
                 "standard transposition from the {} preset or configuration",
-                config.preset.as_deref().unwrap_or(crate::presets::DEFAULT)
+                config
+                    .preset
+                    .as_deref()
+                    .unwrap_or(scorelint_core::presets::DEFAULT)
             ));
             result.findings.push(finding);
         }
@@ -272,8 +276,8 @@ mod tests {
 
     #[test]
     fn transpositions_follow_the_preset() {
-        use crate::model::{Instrument, InstrumentSource};
-        use crate::rules::{analyze, test_support};
+        use crate::{analyze, test_support};
+        use scorelint_core::model::{Instrument, InstrumentSource};
 
         let mut part = test_support::part("tbn", vec![test_support::measure(0, Vec::new())]);
         part.instrument = Some(Instrument {

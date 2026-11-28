@@ -1,9 +1,9 @@
 //! Builders for small in-memory scores in rule tests.
 #![allow(dead_code)] // Shared builders; each rule's tests use a different subset.
 
-use crate::model::{Event, EventKind, Measure, Meter, Note, Part, Score, SourceLocation};
-use crate::pitch::Pitch;
-use crate::Time;
+use scorelint_core::model::{Event, EventKind, Measure, Meter, Note, Part, Score, SourceLocation};
+use scorelint_core::pitch::Pitch;
+use scorelint_core::Time;
 
 pub fn score(parts: Vec<Part>) -> Score {
     Score {

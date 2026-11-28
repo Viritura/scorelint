@@ -1,11 +1,12 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::config::{Config, Level};
-use crate::diagnostic::Finding;
-use crate::model::{Fact, Score, Tie};
+use scorelint_core::config::{Config, Level};
+use scorelint_core::diagnostic::Finding;
+use scorelint_core::model::{Fact, Score, Tie};
 
-use super::{validate_typed, Rule, RuleResult};
+use scorelint_core::rules::validate_typed;
+use scorelint_core::{Rule, RuleResult};
 
 pub struct TiePitchRule;
 
@@ -25,7 +26,7 @@ impl Default for TieOptions {
     }
 }
 
-fn describe(midi: Option<i16>, written: Option<crate::pitch::Pitch>) -> String {
+fn describe(midi: Option<i16>, written: Option<scorelint_core::pitch::Pitch>) -> String {
     match (written, midi) {
         (Some(pitch), _) => pitch.to_string(),
         (None, Some(midi)) => format!("MIDI {midi}"),
@@ -109,10 +110,10 @@ impl Rule for TiePitchRule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::SourceLocation;
-    use crate::pitch::{Pitch, Step};
-    use crate::rules::analyze;
-    use crate::rules::test_support::{part, score};
+    use crate::analyze;
+    use crate::test_support::{part, score};
+    use scorelint_core::model::SourceLocation;
+    use scorelint_core::pitch::{Pitch, Step};
 
     fn tie(from: Pitch, to: Pitch) -> Tie {
         Tie {

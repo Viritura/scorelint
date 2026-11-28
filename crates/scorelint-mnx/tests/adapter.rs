@@ -109,7 +109,7 @@ fn newer_mnx_version_is_analyzed_with_explicit_incomplete_coverage() {
         "fullMeasure":{"visualDuration":{"base":"whole"}}}]}]}]
     }"#;
     let score = scorelint_mnx::parse(input).unwrap();
-    let report = scorelint_core::analyze(&score, &Default::default()).unwrap();
+    let report = scorelint_rules::analyze(&score, &Default::default()).unwrap();
     assert!(report.coverage.iter().any(|entry| {
         entry.rule_id == "rhythm/strong-boundary"
             && entry.status == scorelint_core::CoverageStatus::Partial
@@ -166,7 +166,7 @@ fn middle_bar_note_is_clearer_when_split_and_tied_at_the_boundary() {
     );
     let count = |input: &str| {
         let score = scorelint_mnx::parse(input).unwrap();
-        scorelint_core::analyze(&score, &Default::default())
+        scorelint_rules::analyze(&score, &Default::default())
             .unwrap()
             .findings
             .iter()
@@ -184,7 +184,7 @@ fn opening_note_must_show_compound_beat_unless_it_ends_on_a_boundary() {
             r#"{{"mnx":{{"version":1}},"global":{{"measures":[{{"time":{{"count":{count},"unit":{unit}}}}}]}},"parts":[{{"id":"p","name":"Viola","measures":[{{"sequences":[{{"content":[{content}]}}]}}]}}]}}"#
         );
         let score = scorelint_mnx::parse(&input).unwrap();
-        scorelint_core::analyze(&score, &Default::default())
+        scorelint_rules::analyze(&score, &Default::default())
             .unwrap()
             .findings
             .iter()

@@ -3,13 +3,14 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::config::{Config, Level};
-use crate::diagnostic::{Finding, SemanticEdit, Suggestion};
-use crate::model::{Event, EventKind, Fact, Meter, Note, Part, Score};
-use crate::pitch::{key_alter, spellings, Pitch};
-use crate::Time;
+use scorelint_core::config::{Config, Level};
+use scorelint_core::diagnostic::{Finding, SemanticEdit, Suggestion};
+use scorelint_core::model::{Event, EventKind, Fact, Meter, Note, Part, Score};
+use scorelint_core::pitch::{key_alter, spellings, Pitch};
+use scorelint_core::Time;
 
-use super::{validate_typed, Rule, RuleResult};
+use scorelint_core::rules::validate_typed;
+use scorelint_core::{Rule, RuleResult};
 
 pub struct ChromaticRule;
 pub struct ChurnRule;
@@ -474,12 +475,12 @@ impl Rule for MelodicIntervalRule {
 #[cfg(test)]
 mod tests {
     use super::interval_name;
-    use crate::config::Config;
-    use crate::model::Measure;
-    use crate::pitch::{Pitch, Step};
-    use crate::rules::analyze;
-    use crate::rules::test_support::{event, measure, part, score};
-    use crate::Time;
+    use crate::analyze;
+    use crate::test_support::{event, measure, part, score};
+    use scorelint_core::config::Config;
+    use scorelint_core::model::Measure;
+    use scorelint_core::pitch::{Pitch, Step};
+    use scorelint_core::Time;
 
     fn p(step: Step, alter: i16, octave: i16) -> Pitch {
         Pitch {

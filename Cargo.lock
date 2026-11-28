@@ -359,6 +359,7 @@ dependencies = [
  "scorelint-mnx",
  "scorelint-musescore",
  "scorelint-musicxml",
+ "scorelint-rules",
  "serde",
  "serde_json",
  "tempfile",
@@ -404,6 +405,7 @@ dependencies = [
  "num-rational",
  "num-traits",
  "scorelint-core",
+ "scorelint-rules",
  "serde_json",
  "thiserror",
 ]
@@ -417,6 +419,7 @@ dependencies = [
  "num-traits",
  "roxmltree",
  "scorelint-core",
+ "scorelint-rules",
  "thiserror",
 ]
 
@@ -428,7 +431,17 @@ dependencies = [
  "num-traits",
  "roxmltree",
  "scorelint-core",
+ "scorelint-rules",
  "thiserror",
+]
+
+[[package]]
+name = "scorelint-rules"
+version = "0.1.0"
+dependencies = [
+ "scorelint-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -439,6 +452,7 @@ dependencies = [
  "scorelint-mnx",
  "scorelint-musescore",
  "scorelint-musicxml",
+ "scorelint-rules",
  "serde_json",
  "wasm-bindgen",
 ]

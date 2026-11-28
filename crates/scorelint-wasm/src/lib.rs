@@ -1,6 +1,7 @@
 //! Browser-facing bindings for the shared Scorelint engine.
 
-use scorelint_core::{analyze as analyze_score, Config};
+use scorelint_core::Config;
+use scorelint_rules::analyze as analyze_score;
 use wasm_bindgen::prelude::*;
 
 /// Analyze a score and return the versioned report as JSON. Format is `mnx`,

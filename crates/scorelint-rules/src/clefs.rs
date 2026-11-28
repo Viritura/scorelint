@@ -3,12 +3,13 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::clef;
-use crate::config::{Config, Level};
-use crate::diagnostic::Finding;
-use crate::model::{Fact, Score};
+use scorelint_core::clef;
+use scorelint_core::config::{Config, Level};
+use scorelint_core::diagnostic::Finding;
+use scorelint_core::model::{Fact, Score};
 
-use super::{validate_typed, Rule, RuleResult};
+use scorelint_core::rules::validate_typed;
+use scorelint_core::{Rule, RuleResult};
 
 pub struct ClefRule;
 const ID: &str = "orchestral/clef";
@@ -113,7 +114,10 @@ impl Rule for ClefRule {
                 } else {
                     format!(
                         "clef convention from the {} preset",
-                        config.preset.as_deref().unwrap_or(crate::presets::DEFAULT)
+                        config
+                            .preset
+                            .as_deref()
+                            .unwrap_or(scorelint_core::presets::DEFAULT)
                     )
                 });
                 if let Some((_, source)) = identity {
@@ -128,14 +132,18 @@ impl Rule for ClefRule {
 
 #[cfg(test)]
 mod tests {
-    use crate::config::Config;
-    use crate::diagnostic::Severity;
-    use crate::model::{ClefChange, Instrument, InstrumentSource, Score};
-    use crate::rules::analyze;
-    use crate::rules::test_support::{measure, part, score};
-    use crate::Time;
+    use crate::analyze;
+    use crate::test_support::{measure, part, score};
+    use scorelint_core::config::Config;
+    use scorelint_core::diagnostic::Severity;
+    use scorelint_core::model::{ClefChange, Instrument, InstrumentSource, Score};
+    use scorelint_core::Time;
 
-    fn string_part(id: &str, sound_id: &str, clefs: &[(&str, i32, i8)]) -> crate::model::Part {
+    fn string_part(
+        id: &str,
+        sound_id: &str,
+        clefs: &[(&str, i32, i8)],
+    ) -> scorelint_core::model::Part {
         let mut part = part(id, vec![measure(0, Vec::new())]);
         part.instrument = Some(Instrument {
             sound_id: sound_id.to_owned(),
@@ -150,7 +158,7 @@ mod tests {
                 octave: *octave,
                 staff: 1,
                 start: Time::new(index as i64, 4),
-                location: crate::SourceLocation::new(format!("{id}/clef/{index}")),
+                location: scorelint_core::SourceLocation::new(format!("{id}/clef/{index}")),
             })
             .collect();
         part

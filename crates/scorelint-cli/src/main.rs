@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use scorelint_core::{analyze, CoverageStatus, Report, Score, Severity};
+use scorelint_core::{CoverageStatus, Report, Score, Severity};
+use scorelint_rules::analyze;
 use serde::Serialize;
 
 #[derive(Clone, Copy, ValueEnum)]

@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/scorelint-core",
+  "crates/scorelint-rules",
   "crates/scorelint-mnx",
   "crates/scorelint-musicxml",
   "crates/scorelint-musescore",

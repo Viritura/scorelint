@@ -1,15 +1,3 @@
-mod clefs;
-mod instrument;
-mod range;
-mod rhythm;
-mod spelling;
-mod stops;
-#[cfg(test)]
-pub(crate) mod test_support;
-mod ties;
-mod trombone;
-mod voices;
-
 use std::collections::BTreeSet;
 
 use serde::de::DeserializeOwned;
@@ -38,7 +26,7 @@ pub trait Rule: Send + Sync {
 }
 
 /// Validate options by deserializing them into the rule's options type.
-pub(crate) fn validate_typed<T: DeserializeOwned>(options: &Value) -> Result<(), String> {
+pub fn validate_typed<T: DeserializeOwned>(options: &Value) -> Result<(), String> {
     if options.is_null() {
         return Ok(());
     }
@@ -63,31 +51,7 @@ pub enum AnalysisError {
     DuplicateRule(String),
 }
 
-pub fn builtin_rules() -> Vec<Box<dyn Rule>> {
-    vec![
-        Box::new(clefs::ClefRule),
-        Box::new(instrument::TranspositionRule),
-        Box::new(instrument::TransposedKeyRule),
-        Box::new(range::RangeRule),
-        Box::new(stops::StringStopsRule),
-        Box::new(trombone::TromboneGlissRule),
-        Box::new(rhythm::MidBarRule),
-        Box::new(rhythm::BeamRule),
-        Box::new(ties::TiePitchRule),
-        Box::new(spelling::ChromaticRule),
-        Box::new(spelling::ChurnRule),
-        Box::new(spelling::MelodicIntervalRule),
-        Box::new(voices::SecondaryWithoutPrimaryRule),
-        Box::new(voices::StrayRestRule),
-    ]
-}
-
-pub fn analyze(score: &Score, config: &Config) -> Result<Report, AnalysisError> {
-    let rules = builtin_rules();
-    let refs: Vec<&dyn Rule> = rules.iter().map(|rule| rule.as_ref()).collect();
-    analyze_with_rules(score, config, &refs)
-}
-
+/// Run the supplied rules with merged configuration and coverage reporting.
 pub fn analyze_with_rules(
     score: &Score,
     config: &Config,
@@ -100,8 +64,9 @@ pub fn analyze_with_rules(
         }
     }
     config.validate(&ids.iter().copied().collect::<Vec<_>>())?;
-    let config = &config.effective()?;
-    validate_options(config, rules)?;
+    let effective = config.effective()?;
+    validate_options(&effective, config, rules)?;
+    let config = &effective;
 
     let mut findings = Vec::new();
     let mut coverage = Vec::new();
@@ -185,8 +150,13 @@ pub fn analyze_with_rules(
 }
 
 /// Check each rule's options at every scope, and reject options on rules
-/// that are not built in: plugin options belong in `plugins.<id>.options`.
-fn validate_options(config: &Config, rules: &[&dyn Rule]) -> Result<(), ConfigError> {
+/// that are not registered: plugin options belong in `plugins.<id>.options`.
+/// Unselected rules' preset defaults do not require those rules to be loaded.
+fn validate_options(
+    config: &Config,
+    configured: &Config,
+    rules: &[&dyn Rule],
+) -> Result<(), ConfigError> {
     let invalid = |rule: &str, scope: String, message: String| ConfigError::InvalidOptions {
         rule: rule.to_owned(),
         scope,
@@ -208,7 +178,7 @@ fn validate_options(config: &Config, rules: &[&dyn Rule]) -> Result<(), ConfigEr
         }
     }
     let known = |id: &str| rules.iter().any(|rule| rule.id() == id);
-    for (id, setting) in &config.rules {
+    for (id, setting) in &configured.rules {
         if has_options(setting) && !known(id) {
             return Err(invalid(
                 id,
@@ -217,7 +187,7 @@ fn validate_options(config: &Config, rules: &[&dyn Rule]) -> Result<(), ConfigEr
             ));
         }
     }
-    for (part, part_config) in &config.parts {
+    for (part, part_config) in &configured.parts {
         for (id, setting) in &part_config.rules {
             if has_options(setting) && !known(id) {
                 return Err(invalid(

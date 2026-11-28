@@ -1,8 +1,8 @@
-use crate::config::{Config, Level, PitchRange};
-use crate::diagnostic::Finding;
-use crate::model::{Fact, Score};
+use scorelint_core::config::{Config, Level, PitchRange};
+use scorelint_core::diagnostic::Finding;
+use scorelint_core::model::{Fact, Score};
 
-use super::{Rule, RuleResult};
+use scorelint_core::{Rule, RuleResult};
 
 pub struct RangeRule;
 const ID: &str = "orchestral/range";

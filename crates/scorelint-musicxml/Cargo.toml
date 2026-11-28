@@ -13,5 +13,8 @@ roxmltree = "0.20"
 scorelint-core = { version = "0.1.0", path = "../scorelint-core" }
 thiserror.workspace = true
 
+[dev-dependencies]
+scorelint-rules = { version = "0.1.0", path = "../scorelint-rules" }
+
 [lints]
 workspace = true
