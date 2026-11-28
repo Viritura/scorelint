@@ -11,6 +11,6 @@ pub mod presets;
 pub mod rules;
 
 pub use config::{Config, Level, PartConfig, PluginConfig, RuleSetting};
-pub use diagnostic::{Coverage, CoverageStatus, Finding, Report, Severity, Suggestion};
+pub use diagnostic::{Confidence, Coverage, CoverageStatus, Finding, Report, Severity, Suggestion};
 pub use model::{Fact, Limitation, Score, SourceLocation, Time};
 pub use rules::{analyze_with_rules, AnalysisError, Rule, RuleResult};

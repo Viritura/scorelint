@@ -4,13 +4,17 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::{Finding, SemanticEdit, Suggestion};
+use scorelint_core::diagnostic::{Confidence, Finding, SemanticEdit, Suggestion};
 use scorelint_core::model::{Event, EventKind, Fact, Meter, Note, Part, Score};
 use scorelint_core::pitch::{key_alter, spellings, Pitch};
 use scorelint_core::Time;
 
 use scorelint_core::rules::validate_typed;
 use scorelint_core::{Rule, RuleResult};
+
+mod confidence;
+
+use confidence::assess;
 
 pub struct ChromaticRule;
 pub struct ChurnRule;
@@ -108,6 +112,33 @@ fn suggestion(note: &Note, alternative: Pitch) -> Suggestion {
                 sounding_midi,
             }),
     }
+}
+
+/// Nearby pitches of a line, with the flagged note in brackets and barlines
+/// shown as `|`, such as `B♭4 F♯4 | B♭4 [F♯4] B♭4`.
+fn excerpt(run: &[Entry<'_>], index: usize) -> String {
+    const SPAN: usize = 4;
+    let start = index.saturating_sub(SPAN);
+    let end = (index + SPAN + 1).min(run.len());
+    let mut text = String::new();
+    if start > 0 {
+        text.push_str("… ");
+    }
+    for i in start..end {
+        if i > start {
+            let bar = run[i].note.location.measure_index != run[i - 1].note.location.measure_index;
+            text.push_str(if bar { " | " } else { " " });
+        }
+        if i == index {
+            text.push_str(&format!("[{}]", run[i].pitch));
+        } else {
+            text.push_str(&run[i].pitch.to_string());
+        }
+    }
+    if end < run.len() {
+        text.push_str(" …");
+    }
+    text
 }
 
 /// Run the per-part loop shared by the spelling rules.
@@ -257,6 +288,8 @@ impl Rule for ChromaticRule {
                                     .to_owned(),
                             );
                             finding.suggestion = Some(suggestion(run[n].note, alternative));
+                            finding.excerpt = Some(excerpt(&run, n));
+                            assess(&run, n, alternative).apply(&mut finding);
                             result.findings.push(finding);
                         }
                     }
@@ -346,6 +379,17 @@ impl Rule for ChurnRule {
                         .assumptions
                         .push("the key signature reflects the local musical context".to_owned());
                     finding.suggestion = Some(suggestion(run[index].note, alternative));
+                    finding.excerpt = Some(excerpt(&run, index));
+                    let mut assessment = assess(&run, index, alternative);
+                    if run[i].note.location.measure_index != run[i + 1].note.location.measure_index
+                    {
+                        assessment.doubt(
+                            1,
+                            "the barline between the two notes already restates accidentals"
+                                .to_owned(),
+                        );
+                    }
+                    assessment.apply(&mut finding);
                     result.findings.push(finding);
                 }
             }
@@ -461,9 +505,16 @@ impl Rule for MelodicIntervalRule {
                          including in harmonic minor"
                             .to_owned(),
                     );
+                    finding.excerpt = Some(excerpt(&run, respelling.map_or(i + 1, |(j, _)| j)));
                     if let Some((index, alternative)) = respelling {
                         respelled = Some(index);
                         finding.suggestion = Some(suggestion(run[index].note, alternative));
+                        assess(&run, index, alternative).apply(&mut finding);
+                    } else {
+                        finding.confidence = Some(Confidence::Low);
+                        finding.evidence.push(
+                            "- no other spelling reads normally against both neighbors".to_owned(),
+                        );
                     }
                     result.findings.push(finding);
                 }
@@ -480,7 +531,7 @@ mod tests {
     use scorelint_core::config::Config;
     use scorelint_core::model::Measure;
     use scorelint_core::pitch::{Pitch, Step};
-    use scorelint_core::Time;
+    use scorelint_core::{Confidence, Time};
 
     fn p(step: Step, alter: i16, octave: i16) -> Pitch {
         Pitch {
@@ -593,5 +644,76 @@ mod tests {
         // C, C#, D in C major: Db would collide with the following D.
         let chromatic = [p(C, 0, 4), p(C, 1, 4), p(D, 0, 4)];
         assert!(findings(super::CHURN, "{}", vec![quarters(0, 0, &chromatic)]).is_empty());
+    }
+
+    fn confidences(rule: &str, config: &str, measures: Vec<Measure>) -> Vec<Confidence> {
+        let config: Config = serde_json::from_str(config).unwrap();
+        analyze(&score(vec![part("p", measures)]), &config)
+            .unwrap()
+            .findings
+            .into_iter()
+            .filter(|f| f.rule_id == rule)
+            .filter_map(|f| f.confidence)
+            .collect()
+    }
+
+    #[test]
+    fn respelling_an_in_key_note_is_low_confidence() {
+        use Step::*;
+        // F major: C#, F, E. E# would trade an in-key F for an unusual spelling.
+        let line = [p(C, 1, 5), p(F, 0, 5), p(E, 0, 5)];
+        assert_eq!(
+            confidences(super::INTERVAL, "{}", vec![quarters(0, -1, &line)]),
+            [Confidence::Low]
+        );
+    }
+
+    #[test]
+    fn falling_sharps_are_high_confidence() {
+        use Step::*;
+        let line = [p(D, 0, 5), p(C, 1, 5), p(C, 0, 5), p(B, 0, 4)];
+        assert_eq!(
+            confidences(super::CHROMATIC, "{}", vec![quarters(0, 0, &line)]),
+            [Confidence::High]
+        );
+    }
+
+    #[test]
+    fn agreeing_rules_corroborate_each_other() {
+        use Step::*;
+        let bar1 = quarters(0, 0, &[p(E, 0, 4), p(F, 1, 4), p(G, 0, 4), p(G, 1, 4)]);
+        let bar2 = quarters(1, 0, &[p(B, -1, 4), p(B, 0, 4), p(C, 0, 5), p(D, 0, 5)]);
+        let config: Config = serde_json::from_str("{}").unwrap();
+        let report = analyze(&score(vec![part("p", vec![bar1, bar2])]), &config).unwrap();
+        let corroborated: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.evidence.iter().any(|e| e.contains("independently")))
+            .map(|f| (f.rule_id.as_str(), f.confidence))
+            .collect();
+        assert_eq!(
+            corroborated,
+            [
+                (super::CHURN, Some(Confidence::High)),
+                (super::INTERVAL, Some(Confidence::High))
+            ]
+        );
+    }
+
+    #[test]
+    fn min_confidence_filters_and_counts() {
+        use Step::*;
+        let line = [p(C, 1, 5), p(F, 0, 5), p(E, 0, 5)];
+        let config: Config = serde_json::from_str(
+            r#"{"rules": {"spelling/melodic-interval": {"minConfidence": "medium"}}}"#,
+        )
+        .unwrap();
+        let report = analyze(
+            &score(vec![part("p", vec![quarters(0, -1, &line)])]),
+            &config,
+        )
+        .unwrap();
+        assert!(report.findings.iter().all(|f| f.rule_id != super::INTERVAL));
+        assert_eq!(report.below_min_confidence, 1);
     }
 }

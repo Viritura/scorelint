@@ -73,9 +73,12 @@ Some material is reported as a limitation instead:
 
 Dorico pitches are read as concert pitch.
 
-The text output shows findings and incomplete checks. JSON has a top-level
+The text output shows findings with their confidence, a short excerpt of the
+music, and the evidence behind heuristic suggestions, then incomplete checks.
+JSON has a top-level
 `schemaVersion` and `files` array, each with a path and a report. SARIF 2.1.0
-stores Scorelint coverage and limitations in run properties. Exit status is 0
+stores Scorelint coverage and limitations in run properties, and maps
+confidence to result `rank` (30, 60, or 90). Exit status is 0
 unless there is an error-severity finding, 1 for error findings or incomplete
 checks with `--strict`, and 2 for invalid input, configuration, or plugin errors.
 Warnings and informational findings alone do not fail a command.
@@ -200,6 +203,14 @@ the part IDs in the source; an MNX part without an ID receives `part-1`,
 positions in one hand frame; it defaults to 5 for violin and viola and 4 for
 cello and double bass. See [the configuration example](fixtures/custom.scorelint.json).
 Invalid settings and unknown rules are errors, not silently ignored.
+
+Heuristic rules rate each finding `low`, `medium`, or `high` confidence and
+explain why in `evidence`. A rule or part setting such as
+`{ "level": "info", "minConfidence": "medium" }`, or the CLI flag
+`--min-confidence medium`, hides findings below that level and reports how
+many were hidden. Findings without a confidence are never hidden. The spelling
+rules currently provide confidence; see
+[the spelling signals](docs/initial-rules.md#spelling).
 
 ### Intentional exceptions
 

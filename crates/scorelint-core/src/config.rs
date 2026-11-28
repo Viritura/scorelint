@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::diagnostic::Severity;
+use crate::diagnostic::{Confidence, Severity};
 use crate::model::{InstrumentSource, Part};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +36,9 @@ impl Level {
 pub struct RuleSetting {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<Level>,
+    /// Hide findings that the rule rates below this confidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_confidence: Option<Confidence>,
     #[serde(skip_serializing_if = "Value::is_null")]
     pub options: Value,
 }
@@ -48,9 +51,10 @@ enum RawRuleSetting {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct DetailedRuleSetting {
     level: Option<Level>,
+    min_confidence: Option<Confidence>,
     #[serde(default)]
     options: Value,
 }
@@ -60,10 +64,11 @@ impl From<RawRuleSetting> for RuleSetting {
         match raw {
             RawRuleSetting::Level(level) => Self {
                 level: Some(level),
-                options: Value::Null,
+                ..Self::default()
             },
             RawRuleSetting::Detailed(detailed) => Self {
                 level: detailed.level,
+                min_confidence: detailed.min_confidence,
                 options: detailed.options,
             },
         }
@@ -74,7 +79,7 @@ impl From<Level> for RuleSetting {
     fn from(level: Level) -> Self {
         Self {
             level: Some(level),
-            options: Value::Null,
+            ..Self::default()
         }
     }
 }
@@ -83,6 +88,9 @@ impl RuleSetting {
     fn overlay(&mut self, later: RuleSetting) {
         if later.level.is_some() {
             self.level = later.level;
+        }
+        if later.min_confidence.is_some() {
+            self.min_confidence = later.min_confidence;
         }
         merge_options(&mut self.options, later.options);
     }
@@ -234,6 +242,18 @@ impl Config {
             .and_then(|setting| setting.level)
             .or_else(|| self.rules.get(rule).and_then(|setting| setting.level))
             .unwrap_or(default)
+    }
+
+    /// The lowest confidence a rule's findings may have and still be reported.
+    pub fn min_confidence(&self, rule: &str, part: Option<&str>) -> Option<Confidence> {
+        part.and_then(|id| self.parts.get(id))
+            .and_then(|part| part.rules.get(rule))
+            .and_then(|setting| setting.min_confidence)
+            .or_else(|| {
+                self.rules
+                    .get(rule)
+                    .and_then(|setting| setting.min_confidence)
+            })
     }
 
     /// Merged options for a rule, with part options over score-wide ones.

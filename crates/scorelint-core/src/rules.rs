@@ -5,7 +5,9 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::config::{Config, ConfigError, Level};
-use crate::diagnostic::{Coverage, CoverageStatus, Finding, Report, SuppressedFinding};
+use crate::diagnostic::{
+    corroborate, Coverage, CoverageStatus, Finding, Report, SuppressedFinding,
+};
 use crate::model::{Fact, Score};
 
 /// An in-process rule can be provided by any Rust host without a source adapter.
@@ -135,6 +137,17 @@ pub fn analyze_with_rules(
         });
     }
 
+    corroborate(&mut findings);
+    let total = findings.len();
+    findings.retain(|finding| {
+        let minimum = config.min_confidence(&finding.rule_id, finding.location.part_id.as_deref());
+        match (minimum, finding.confidence) {
+            (Some(minimum), Some(confidence)) => confidence >= minimum,
+            _ => true,
+        }
+    });
+    let below_min_confidence = total - findings.len();
+
     let mut report = Report {
         schema_version: 1,
         source_format: score.source_format.clone(),
@@ -142,6 +155,7 @@ pub fn analyze_with_rules(
         findings,
         suppressed: Vec::new(),
         unmatched_ignores: Vec::new(),
+        below_min_confidence,
         coverage,
         limitations: score.limitations.clone(),
     };

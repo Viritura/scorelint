@@ -73,7 +73,9 @@ Write exactly one UTF-8 JSON object to stdout and exit 0:
 responses require at least one reason; a checked response must not have reasons.
 A not-checked response must not contain findings. Every finding must use the
 requested rule ID; a part ID, if present, must exist in the supplied model.
-Optional finding fields are `relatedLocations`, `assumptions`, and `suggestion`.
+Optional finding fields are `relatedLocations`, `assumptions`, `suggestion`,
+`confidence` (`low`, `medium`, or `high`), `evidence` (a list of strings), and
+`excerpt`. A finding with a confidence is subject to `minConfidence`.
 The host replaces the supplied severity with its configured level and filters
 out findings disabled for a part.
 

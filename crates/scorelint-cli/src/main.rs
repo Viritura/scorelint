@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use scorelint_core::{CoverageStatus, Report, Score, Severity};
+use scorelint_core::{Confidence, CoverageStatus, Report, Score, Severity};
 use scorelint_rules::analyze;
 use serde::Serialize;
 
@@ -42,9 +42,29 @@ struct Args {
     /// Select the output representation.
     #[arg(short, long, value_enum, default_value_t = Format::Text)]
     format: Format,
+    /// Hide findings whose rule rates them below this confidence.
+    #[arg(long, value_enum, value_name = "LEVEL")]
+    min_confidence: Option<MinConfidence>,
     /// Print the parsed analysis model as JSON instead of analyzing it.
     #[arg(long, hide = true)]
     dump_model: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum MinConfidence {
+    Low,
+    Medium,
+    High,
+}
+
+impl From<MinConfidence> for Confidence {
+    fn from(level: MinConfidence) -> Self {
+        match level {
+            MinConfidence::Low => Self::Low,
+            MinConfidence::Medium => Self::Medium,
+            MinConfidence::High => Self::High,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -130,6 +150,13 @@ fn run(args: Args) -> Result<bool, String> {
             );
         }
         scorelint_core::rules::apply_ignores(&score, &config, &mut report);
+        if let Some(floor) = args.min_confidence.map(Confidence::from) {
+            let before = report.findings.len();
+            report
+                .findings
+                .retain(|finding| finding.confidence.is_none_or(|level| level >= floor));
+            report.below_min_confidence += before - report.findings.len();
+        }
         failed |= report
             .findings
             .iter()

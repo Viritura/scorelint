@@ -145,6 +145,13 @@ pub fn run(score: &Score, config: &Config, report: &mut Report) -> Result<(), St
                 .level(id, finding.location.part_id.as_deref(), Level::Warning)
                 .severity()
             {
+                let minimum = config.min_confidence(id, finding.location.part_id.as_deref());
+                if let (Some(minimum), Some(confidence)) = (minimum, finding.confidence) {
+                    if confidence < minimum {
+                        report.below_min_confidence += 1;
+                        continue;
+                    }
+                }
                 finding.severity = severity;
                 report.findings.push(finding);
             }

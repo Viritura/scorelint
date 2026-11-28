@@ -118,6 +118,25 @@ Melodic passages follow one voice on one staff and continue across barlines
 when the voice is continuous. Rests, chords, ties, and grace notes end a
 passage.
 
+Each spelling finding carries a `confidence` of `low`, `medium`, or `high`,
+the `evidence` behind it, and an `excerpt` of nearby pitches with the flagged
+note in brackets and `|` at barlines. Evidence prefixed with `+` raised the
+confidence and `-` lowered it. The signals are:
+
+- whether the original or the suggested spelling fits the key signature;
+- whether the suggestion is an unusual spelling such as E-sharp or C-flat;
+- whether respelling would split a repeated note;
+- whether the line moves by semitone in the direction the suggestion follows,
+  sharps rising and flats falling;
+- for `accidental-churn`, whether the alternation crosses a barline, which
+  already restates accidentals;
+- whether another spelling rule independently proposes the same respelling.
+
+Set `minConfidence` on a rule or part to hide weaker findings, for example
+`"spelling/melodic-interval": { "minConfidence": "medium" }`. The CLI flag
+`--min-confidence` applies a floor to every rule. Hidden findings are counted
+as `belowMinConfidence` in the report.
+
 ### `spelling/melodic-interval` (suggestion, info)
 
 A melodic interval should be spelled as the staff distance a reader expects

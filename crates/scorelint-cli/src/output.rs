@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use scorelint_core::{CoverageStatus, Severity};
+use scorelint_core::{Confidence, CoverageStatus, Severity};
 use serde_json::{json, Value};
 
 use crate::Output;
@@ -15,9 +15,18 @@ pub fn text(output: &Output) {
                 (Some(line), None) => format!(":{line}"),
                 _ => String::new(),
             };
+            let confidence = finding
+                .confidence
+                .map(|confidence| format!(" ({} confidence)", confidence_name(confidence)))
+                .unwrap_or_default();
             println!(
-                "  {}{}: {:?} [{}] {}",
-                file.path, coordinates, finding.severity, finding.rule_id, finding.message
+                "  {}{}: {:?} [{}] {}{}",
+                file.path,
+                coordinates,
+                finding.severity,
+                finding.rule_id,
+                finding.message,
+                confidence
             );
             println!("    {}", location.selector);
             if let Some(part) = &location.part_id {
@@ -27,11 +36,17 @@ pub fn text(output: &Output) {
                     location.measure.as_deref().unwrap_or("?")
                 );
             }
+            if let Some(excerpt) = &finding.excerpt {
+                println!("    music: {excerpt}");
+            }
             for assumption in &finding.assumptions {
                 println!("    assumption: {assumption}");
             }
             if let Some(suggestion) = &finding.suggestion {
                 println!("    suggestion: {}", suggestion.description);
+            }
+            for evidence in &finding.evidence {
+                println!("      {evidence}");
             }
         }
         for coverage in &file.report.coverage {
@@ -43,26 +58,70 @@ pub fn text(output: &Output) {
                     "  {:?} [{}]: {}",
                     coverage.status,
                     coverage.rule_id,
-                    coverage.reasons.join("; ")
+                    compact_reasons(&coverage.reasons).join("; ")
                 );
             }
-            for ignored in &file.report.suppressed {
-                println!(
-                    "  Suppressed [{}] {}: {}",
-                    ignored.finding.rule_id, ignored.finding.location.selector, ignored.reason
-                );
-            }
-            for ignored in &file.report.unmatched_ignores {
-                println!(
-                    "  Unmatched ignore [{}] {}: source revision or finding changed",
-                    ignored.rule, ignored.selector
-                );
-            }
+        }
+        for ignored in &file.report.suppressed {
+            println!(
+                "  Suppressed [{}] {}: {}",
+                ignored.finding.rule_id, ignored.finding.location.selector, ignored.reason
+            );
+        }
+        for ignored in &file.report.unmatched_ignores {
+            println!(
+                "  Unmatched ignore [{}] {}: source revision or finding changed",
+                ignored.rule, ignored.selector
+            );
+        }
+        if file.report.below_min_confidence > 0 {
+            println!(
+                "  {} lower-confidence findings hidden by minConfidence",
+                file.report.below_min_confidence
+            );
         }
         if file.report.findings.is_empty() {
             println!("  No findings. Check coverage above before interpreting this as complete.");
         }
     }
+}
+
+fn confidence_name(confidence: Confidence) -> &'static str {
+    match confidence {
+        Confidence::Low => "low",
+        Confidence::Medium => "medium",
+        Confidence::High => "high",
+    }
+}
+
+/// Merge per-part reasons such as `P1: x` and `P2: x` into `x (P1, P2)`.
+fn compact_reasons(reasons: &[String]) -> Vec<String> {
+    let mut merged: Vec<(&str, Vec<&str>)> = Vec::new();
+    for reason in reasons {
+        let (part, text) = match reason.split_once(": ") {
+            Some((part, text)) if !part.contains(' ') => (Some(part), text),
+            _ => (None, reason.as_str()),
+        };
+        match merged.iter_mut().find(|(existing, _)| *existing == text) {
+            Some((_, parts)) => parts.extend(part),
+            None => merged.push((text, part.into_iter().collect())),
+        }
+    }
+    merged
+        .into_iter()
+        .map(|(text, parts)| match parts.as_slice() {
+            [] => text.to_owned(),
+            [part] => format!("{part}: {text}"),
+            parts if parts.len() > 6 => {
+                format!(
+                    "{text} ({}, and {} more)",
+                    parts[..5].join(", "),
+                    parts.len() - 5
+                )
+            }
+            _ => format!("{text} ({})", parts.join(", ")),
+        })
+        .collect()
 }
 
 fn artifact_uri(path: &str) -> String {
@@ -136,9 +195,20 @@ pub fn sarif(output: &Output) -> Value {
                     "scorelintLocation": location,
                     "assumptions": finding.assumptions,
                     "relatedLocations": finding.related_locations,
-                    "suggestion": finding.suggestion
+                    "suggestion": finding.suggestion,
+                    "confidence": finding.confidence,
+                    "evidence": finding.evidence,
+                    "excerpt": finding.excerpt
                 }
             });
+            // SARIF rank orders results by priority from 0 to 100.
+            if let Some(confidence) = finding.confidence {
+                result["rank"] = json!(match confidence {
+                    Confidence::Low => 30,
+                    Confidence::Medium => 60,
+                    Confidence::High => 90,
+                });
+            }
             if let Some(reason) = justification {
                 result["suppressions"] = json!([{"kind": "external", "justification": reason}]);
             }
@@ -159,4 +229,24 @@ pub fn sarif(output: &Output) -> Value {
             "properties": {"scorelintFiles": coverage}
         }]
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compact_reasons;
+
+    #[test]
+    fn merges_reasons_shared_by_parts() {
+        let reasons = [
+            "general note",
+            "P1: chords skipped",
+            "P2: chords skipped",
+            "P3: other",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            compact_reasons(&reasons),
+            ["general note", "chords skipped (P1, P2)", "P3: other"]
+        );
+    }
 }

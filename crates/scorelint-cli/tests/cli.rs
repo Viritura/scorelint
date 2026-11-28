@@ -334,15 +334,19 @@ fn external_rules_require_explicit_trust_and_apply_part_levels() {
             "message": "example finding", "location": {"selector": "/example", "partId": part}
         })
     };
+    let mut doubtful = finding("PTrombone");
+    doubtful["confidence"] = json!("low");
     let response = json!({
-        "apiVersion": 1, "findings": [finding("PViola"), finding("PTrombone")], "status": "checked"
+        "apiVersion": 1,
+        "findings": [finding("PViola"), finding("PTrombone"), doubtful],
+        "status": "checked"
     });
     let (command, args, marker, response_path) = plugin_script(&directory, &response);
     fs::write(
         directory.path().join("scorelint.json"),
         serde_json::to_vec(&json!({
             "plugins":{"example/check":{"command":command,"args":args}},
-            "rules":{"example/check":"error"},
+            "rules":{"example/check":{"level":"error","minConfidence":"medium"}},
             "parts":{"PViola":{"rules":{"example/check":"off"}}}
         }))
         .unwrap(),
@@ -374,6 +378,7 @@ fn external_rules_require_explicit_trust_and_apply_part_levels() {
     assert_eq!(plugin_findings.len(), 1);
     assert_eq!(plugin_findings[0]["location"]["partId"], "PTrombone");
     assert_eq!(plugin_findings[0]["severity"], "error");
+    assert_eq!(report["files"][0]["report"]["belowMinConfidence"], 1);
     fs::write(
         response_path,
         br#"{"apiVersion":2,"findings":[],"status":"checked"}"#,

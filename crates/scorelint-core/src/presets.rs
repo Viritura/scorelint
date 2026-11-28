@@ -28,8 +28,8 @@ fn rules(settings: Vec<(&str, Value)>) -> Config {
         config.rules.insert(
             rule.to_owned(),
             RuleSetting {
-                level: None,
                 options,
+                ..RuleSetting::default()
             },
         );
     }
