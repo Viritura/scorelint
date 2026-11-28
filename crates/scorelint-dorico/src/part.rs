@@ -402,7 +402,7 @@ impl Builder<'_, '_, '_> {
                 start,
                 location,
             });
-            clefs.sort_by(|a, b| (a.start, a.staff).cmp(&(b.start, b.staff)));
+            clefs.sort_by_key(|clef| (clef.start, clef.staff));
         }
     }
 
