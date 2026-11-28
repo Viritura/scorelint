@@ -87,7 +87,7 @@ fn paired_formats_produce_equivalent_findings_and_real_source_locations() {
     assert_eq!(counts["rhythm/beam-boundary"], 1);
     assert_eq!(counts["spelling/chromatic-direction"], 4);
     assert_eq!(counts["spelling/accidental-churn"], 1);
-    assert_eq!(counts["spelling/augmented-second"], 1);
+    assert_eq!(counts["spelling/melodic-interval"], 1);
     assert!(expected.iter().any(|entry| entry.3.contains("E#4")));
     assert!(expected
         .iter()
