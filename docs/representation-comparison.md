@@ -79,18 +79,21 @@ transposition when the view is toggled. The separately stored parts confirm
 this: the B-flat clarinet part, saved in transposed view, stores
 `<concertKey>-5</concertKey><actualKey>-3</actualKey>`, and all eight affected
 parts have correctly transposed keys. The 1,701 extra MusicXML findings and the
-64 `instrument/transposed-key` warnings reflected the concert-pitch view, not a
-score setup error.
+64 earlier `instrument/transposed-key` warnings reflected the concert-pitch
+view, not a score setup error.
 
 The native reader now reads the pitch display from `score_style.mss` (or an
-embedded `<Style>`). In concert-pitch view it derives written keys for
-transposing staves instead of checking them, and reports that as incomplete
-coverage. When the display is unknown, as for a bare `.mscx` without its style
-file, only stored `actualKey` values are checked. MNX stores one concert key per
-measure and so has no separate written key to check. The two other MusicXML
-differences are exporter conventions, not user errors: MuseScore writes a
-straight glissando as `<slide>`, and its instrument template maps section
-strings to `strings.group`.
+embedded `<Style>`). For concert-pitch `.mscz` files, it also reads saved part
+excerpts and checks their written keys against the matching full-score part.
+The eight transposing parts in Touhou have complete excerpt key coverage and
+no transposed-key findings. Other keys remain not checked when no usable
+excerpt is available or its key coverage is incomplete. When the display is
+unknown, as for a bare `.mscx` without its style file, only stored
+`actualKey` values are checked. MNX stores one concert key per measure and so
+has no separate written key to check. The two other MusicXML differences are
+exporter conventions, not user errors: MuseScore writes a straight glissando
+as `<slide>`, and its instrument template maps section strings to
+`strings.group`.
 
 Other defects found on the way:
 

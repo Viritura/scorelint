@@ -90,9 +90,12 @@ polytonal works. Ranges remain configurable per part.
 MuseScore stores written keys of transposing staves only for scores saved in
 transposed view. The reader takes the pitch display from `score_style.mss` in a
 `.mscz`, an embedded `<Style>`, or, in the CLI, a `score_style.mss` beside a
-`.mscx`. In concert-pitch view, written keys are derived from the transposition
-and not checked. Without style information, only stored `actualKey` values are
-checked. Both cases are reported as incomplete key coverage.
+`.mscx`. For concert-pitch `.mscz` files, saved part excerpts are checked
+against the corresponding full-score instruments when their key-signature
+coverage is complete. Without a usable excerpt, written keys are derived from
+the transposition and are not checked. Without style information, only stored
+`actualKey` values are checked. Unchecked keys are reported as incomplete
+coverage.
 
 ## Notation
 

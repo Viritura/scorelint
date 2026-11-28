@@ -15,11 +15,11 @@ mod staff;
 mod voice;
 mod xml;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use roxmltree::{Document, Node};
 use scorelint_core::model::{
-    Fact, Limitation, Measure, Part, Score, SourceLocation, Transposition,
+    Fact, KeySignature, Limitation, Measure, Part, Score, SourceLocation, Transposition,
 };
 use thiserror::Error;
 
@@ -92,19 +92,20 @@ impl Limits {
 /// `score_style.mss` saved beside it is available.
 pub fn parse_mscx(input: &str) -> Result<Score> {
     let hash = scorelint_core::model::source_sha256(input);
-    parse_document(
+    Ok(parse_document(
         input,
         &Source::new(input, None),
         hash,
         PitchDisplay::Unknown,
-    )
+    )?
+    .score)
 }
 
 /// Parse an uncompressed `.mscx` score with the text of its `score_style.mss`.
 pub fn parse_mscx_with_style(input: &str, style: &str) -> Result<Score> {
     let hash = scorelint_core::model::source_sha256(input);
     let display = pitch_display::from_style_file(style)?;
-    parse_document(input, &Source::new(input, None), hash, display)
+    Ok(parse_document(input, &Source::new(input, None), hash, display)?.score)
 }
 
 /// Parse a compressed `.mscz` score. The archive name, if known, selects the
@@ -117,12 +118,32 @@ pub fn parse_mscz(bytes: &[u8], archive_name: Option<&str>) -> Result<Score> {
         Some(style) => pitch_display::from_style_file(style)?,
         None => PitchDisplay::Transposed,
     };
-    parse_document(
+    let mut parsed = parse_document(
         &main.text,
         &Source::new(&main.text, Some(main.entry.clone())),
-        hash,
+        hash.clone(),
         display,
-    )
+    )?;
+    let mut excerpt_keys = BTreeMap::<String, ExcerptKeys>::new();
+    archive::visit_excerpts(bytes, |entry, text| {
+        let source = Source::new(&text, Some(entry.to_owned()));
+        // Excerpts store written keys independently of the full-score pitch
+        // display; trust actualKey, but do not infer missing written keys.
+        match parse_document(&text, &source, hash.clone(), PitchDisplay::Unknown) {
+            Ok(excerpt) => collect_excerpt_keys(&mut excerpt_keys, excerpt),
+            Err(error) => parsed.score.limitations.push(Limitation {
+                fact: Fact::Key,
+                message: format!(
+                    "A saved part excerpt could not be analyzed for written key signatures: {error}"
+                ),
+                part_id: None,
+                location: Some(SourceLocation::new(format!("{entry}#/museScore"))),
+            }),
+        }
+        Ok(())
+    })?;
+    merge_excerpt_keys(&mut parsed, excerpt_keys);
+    Ok(parsed.score)
 }
 
 fn version(root: Node<'_, '_>) -> Result<u32> {
@@ -171,12 +192,24 @@ pub(crate) struct Context<'a> {
     pub(crate) pitch_display: PitchDisplay,
 }
 
+struct ParsedDocument {
+    score: Score,
+    unverifiable_key_positions: BTreeMap<String, Vec<usize>>,
+}
+
+#[derive(Default)]
+struct ExcerptKeys {
+    signatures: Vec<KeySignature>,
+    unverifiable_count: usize,
+    transposition: Option<Transposition>,
+}
+
 fn parse_document(
     text: &str,
     source: &Source,
     hash: String,
     display: PitchDisplay,
-) -> Result<Score> {
+) -> Result<ParsedDocument> {
     let document = Document::parse(text)?;
     let root = document.root_element();
     if root.tag_name().name() != "museScore" {
@@ -210,6 +243,7 @@ fn parse_document(
     let mut limits = Limits::default();
     let mut spanners = Spanners::default();
     let mut parts = Vec::new();
+    let mut unverifiable_key_positions = BTreeMap::new();
     let mut next_staff = 0;
     for (part_index, info) in infos.iter().enumerate() {
         let mut read = Vec::new();
@@ -239,6 +273,17 @@ fn parse_document(
             }
             read.push(measures);
         }
+        let measure_count = read.first().map_or(0, Vec::len);
+        let mut unverifiable_positions = Vec::new();
+        for measure_index in 0..measure_count {
+            for staff in &read {
+                let count = staff[measure_index].unverifiable_key_signatures;
+                unverifiable_positions.extend(std::iter::repeat_n(measure_index, count));
+            }
+        }
+        if !unverifiable_positions.is_empty() {
+            unverifiable_key_positions.insert(info.id.clone(), unverifiable_positions);
+        }
         let mut part = merge(info, read, &labels, &mut limits);
         if instrument_changed {
             part.instrument = None;
@@ -254,12 +299,108 @@ fn parse_document(
             part.location.clone(),
         );
     }
-    Ok(Score {
-        source_format: "musescore".to_owned(),
-        source_sha256: Some(hash),
-        parts,
-        limitations: limits.list,
+    Ok(ParsedDocument {
+        score: Score {
+            source_format: "musescore".to_owned(),
+            source_sha256: Some(hash),
+            parts,
+            limitations: limits.list,
+        },
+        unverifiable_key_positions,
     })
+}
+
+fn collect_excerpt_keys(excerpts: &mut BTreeMap<String, ExcerptKeys>, excerpt: ParsedDocument) {
+    for part in excerpt.score.parts {
+        let signatures: Vec<_> = part
+            .measures
+            .into_iter()
+            .flat_map(|measure| measure.key_signatures)
+            .collect();
+        let candidate = ExcerptKeys {
+            signatures,
+            unverifiable_count: excerpt
+                .unverifiable_key_positions
+                .get(&part.id)
+                .map_or(0, Vec::len),
+            transposition: part.transposition,
+        };
+        let replace = excerpts.get(&part.id).is_none_or(|current| {
+            candidate.signatures.len() > current.signatures.len()
+                || (candidate.signatures.len() == current.signatures.len()
+                    && candidate.unverifiable_count < current.unverifiable_count)
+        });
+        if replace {
+            excerpts.insert(part.id, candidate);
+        }
+    }
+}
+
+fn merge_excerpt_keys(parsed: &mut ParsedDocument, excerpts: BTreeMap<String, ExcerptKeys>) {
+    const CONCERT_VIEW_LIMITATION: &str =
+        "Written keys of transposing staves are derived by MuseScore in concert-pitch view";
+    for (part_id, excerpt) in excerpts {
+        let Some(positions) = parsed.unverifiable_key_positions.get(&part_id) else {
+            continue;
+        };
+        let expected_count = positions.len();
+        let Some(part) = parsed
+            .score
+            .parts
+            .iter_mut()
+            .find(|part| part.id == part_id)
+        else {
+            continue;
+        };
+        if excerpt.transposition != part.transposition {
+            parsed.score.limitations.push(Limitation {
+                fact: Fact::Key,
+                message: "The saved part excerpt has a different instrument transposition and its keys are not checked"
+                    .to_owned(),
+                part_id: Some(part_id.clone()),
+                location: Some(part.location.clone()),
+            });
+            continue;
+        }
+        // Full-score keys on transposing staves were intentionally omitted, so
+        // all excerpt signatures can be appended without duplicating them.
+        let mut attached_count = 0;
+        let all_concert_keys_known = excerpt
+            .signatures
+            .iter()
+            .all(|signature| signature.concert_fifths.is_some());
+        for (index, signature) in excerpt.signatures.into_iter().enumerate() {
+            let measure_index = positions
+                .get(index)
+                .copied()
+                .or_else(|| positions.last().copied());
+            if let Some(target) = measure_index.and_then(|index| part.measures.get_mut(index)) {
+                target.key_signatures.push(signature);
+                attached_count += 1;
+            }
+        }
+        let fully_covered = attached_count >= expected_count
+            && excerpt.unverifiable_count == 0
+            && all_concert_keys_known;
+        parsed.score.limitations.retain(|limitation| {
+            !(fully_covered
+                && limitation.fact == Fact::Key
+                && limitation.part_id.as_deref() == Some(part_id.as_str())
+                && limitation.message.starts_with(CONCERT_VIEW_LIMITATION))
+        });
+        if !fully_covered && attached_count > 0 {
+            for limitation in &mut parsed.score.limitations {
+                if limitation.fact == Fact::Key
+                    && limitation.part_id.as_deref() == Some(part_id.as_str())
+                    && limitation.message.starts_with(CONCERT_VIEW_LIMITATION)
+                {
+                    limitation.message = format!(
+                        "Saved part excerpt verifies {attached_count} of {expected_count} key signatures; the remaining keys are derived in concert-pitch view and are not checked"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// Combine a part's staves. Meters and keys must agree across staves to be

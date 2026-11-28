@@ -35,6 +35,8 @@ pub(crate) struct StaffMeasure {
     pub(crate) meter: Option<Meter>,
     pub(crate) key: Option<i16>,
     pub(crate) key_signatures: Vec<KeySignature>,
+    pub(crate) unverifiable_key_signatures: usize,
+    pub(crate) has_key_signature_at_start: bool,
     pub(crate) events: Vec<Event>,
     pub(crate) clefs: Vec<ClefChange>,
     pub(crate) beams: Vec<BeamGroup>,
@@ -393,6 +395,9 @@ impl Reader<'_, '_, '_> {
         let stored = stored_key(node, &at, limits)?;
         let display = self.scope.context.pitch_display;
         let value = stored.map(|stored| resolve_key(stored, display, self.state.transposition()));
+        if matches!(place, Placement::Start) && offset == Time::from_integer(0) {
+            self.out.has_key_signature_at_start = true;
+        }
         if let (Some(key), StaffGroup::Pitched) = (value, self.scope.staff.group()) {
             match key.written {
                 Some(written) if key.verifiable => self.out.key_signatures.push(KeySignature {
@@ -403,7 +408,10 @@ impl Reader<'_, '_, '_> {
                     implicit: false,
                     location: at,
                 }),
-                _ => limits.add(Fact::Key, unverifiable_key_message(display), at),
+                _ => {
+                    self.out.unverifiable_key_signatures += 1;
+                    limits.add(Fact::Key, unverifiable_key_message(display), at);
+                }
             }
         }
         match place {
@@ -573,6 +581,8 @@ pub(crate) fn read(
             meter: state.meter.clone(),
             key: state.written_key(staff.group()),
             key_signatures: Vec::new(),
+            unverifiable_key_signatures: 0,
+            has_key_signature_at_start: false,
             events: Vec::new(),
             clefs: Vec::new(),
             beams: Vec::new(),
@@ -619,10 +629,7 @@ pub(crate) fn read(
         }
         reader.state.default_clef = false;
         let mut out = reader.out;
-        let opens_without_key = !out
-            .key_signatures
-            .iter()
-            .any(|key| key.start == Time::from_integer(0));
+        let opens_without_key = !out.has_key_signature_at_start;
         if index == 0 && info.group == StaffGroup::Pitched && opens_without_key {
             let mut location = context.source.location(node, &selector, &staff.part.id);
             location.measure = Some(context.labels[0].clone());
@@ -641,11 +648,14 @@ pub(crate) fn read(
                         location,
                     },
                 ),
-                _ => limits.add(
-                    Fact::Key,
-                    unverifiable_key_message(context.pitch_display),
-                    location,
-                ),
+                _ => {
+                    out.unverifiable_key_signatures += 1;
+                    limits.add(
+                        Fact::Key,
+                        unverifiable_key_message(context.pitch_display),
+                        location,
+                    );
+                }
             }
         }
         if let Some(length) = explicit_length {

@@ -8,7 +8,7 @@ use crate::MuseScoreError;
 const LOCAL_HEADER: u32 = 0x0403_4b50;
 const CENTRAL_HEADER: u32 = 0x0201_4b50;
 const END_OF_DIRECTORY: u32 = 0x0605_4b50;
-/// Upper bound on a decompressed main score, which protects against archive bombs.
+/// Upper bound on any decompressed archive entry, which protects against archive bombs.
 const MAX_ENTRY_BYTES: usize = 256 * 1024 * 1024;
 
 struct Entry {
@@ -140,6 +140,22 @@ pub(crate) struct MainScore {
     pub(crate) entry: String,
     pub(crate) text: String,
     pub(crate) style: Option<String>,
+}
+
+/// Visit saved part excerpts one at a time to avoid retaining their XML in
+/// memory alongside the full score.
+pub(crate) fn visit_excerpts(
+    bytes: &[u8],
+    mut visit: impl FnMut(&str, String) -> Result<(), MuseScoreError>,
+) -> Result<(), MuseScoreError> {
+    for entry in entries(bytes)?.iter().filter(|entry| {
+        entry.name.starts_with("Excerpts/")
+            && entry.name.to_ascii_lowercase().ends_with(".mscx")
+            && !entry.name.to_ascii_lowercase().contains("do_not_use")
+    }) {
+        visit(&entry.name, text(bytes, entry)?)?;
+    }
+    Ok(())
 }
 
 /// Select the main score the way MuseScore does: the root-level `.mscx` named

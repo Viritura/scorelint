@@ -89,7 +89,7 @@ Warnings and informational findings alone do not fail a command.
 | `orchestral/string-stops` | off | | Simplified adjacent-string assignment and hand-span model for simultaneous stops. |
 | `orchestral/trombone-glissando` | off | | Approximate single-partial slide paths for tenor trombone, optionally including F attachment. |
 | `instrument/transposition` | warning | `instruments` | Part transpositions that differ from the preset's transpositions for the instrument. |
-| `instrument/transposed-key` | warning | | Displayed key signatures that do not match the concert key transposed for the part, such as concert keys left on clarinet, horn, or trumpet staves. Only the MuseScore reader records the displayed key separately, and only scores saved in transposed view store it; concert-pitch scores are reported as not checked. |
+| `instrument/transposed-key` | warning | | Displayed key signatures that do not match the concert key transposed for the part, such as concert keys left on clarinet, horn, or trumpet staves. MuseScore concert-pitch scores use saved part excerpts when available; unmatched or incomplete written keys are reported as not checked. |
 | `rhythm/tie-pitch` | warning | `allowEnharmonic` | Ties between different pitches. Enharmonic ties such as G-sharp to A-flat are allowed by default. |
 | `rhythm/strong-boundary` | info | `meterGroups`, `allowSyncopation` | Notes and rests crossing strong metric boundaries. |
 | `rhythm/beam-boundary` | info | `meterGroups` | Explicit primary beams crossing those boundaries. |

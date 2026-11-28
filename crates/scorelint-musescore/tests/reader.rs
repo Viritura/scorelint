@@ -371,6 +371,59 @@ fn reads_the_pitch_display_from_the_archive_style() {
 }
 
 #[test]
+fn concert_pitch_archive_checks_written_keys_from_saved_parts() {
+    let clarinet = "<instrumentId>wind.reed.clarinet.bflat</instrumentId>\
+        <transposeDiatonic>-1</transposeDiatonic><transposeChromatic>-2</transposeChromatic>";
+    let concert_voice = format!("<KeySig><concertKey>-2</concertKey></KeySig>{START}{REST}");
+    let main = score("4.70", clarinet, &[&concert_voice]).replace(
+        "<Score>",
+        "<Score><Style><concertPitch>1</concertPitch></Style>",
+    );
+    let excerpt_for = |actual_key: Option<i16>| {
+        let actual =
+            actual_key.map_or(String::new(), |key| format!("<actualKey>{key}</actualKey>"));
+        let voice = format!("<KeySig><concertKey>-2</concertKey>{actual}</KeySig>{START}{REST}");
+        score("4.70", clarinet, &[&voice])
+    };
+    let lint = |excerpt: &str, path: &str| {
+        let archive = stored_zip(&[("piece.mscx", main.as_bytes()), (path, excerpt.as_bytes())]);
+        parse_mscz(&archive, Some("piece.mscz")).unwrap()
+    };
+
+    let correct = lint(&excerpt_for(Some(0)), "Excerpts/Clarinet/Clarinet.mscx");
+    assert!(rule_findings(&correct, "instrument/transposed-key").is_empty());
+    assert!(
+        !key_limitations(&correct)
+            .iter()
+            .any(|message| message.contains("concert-pitch view")),
+        "{:?}",
+        key_limitations(&correct)
+    );
+    assert!(correct.parts[0].measures[0].key_signatures[0]
+        .location
+        .selector
+        .starts_with("Excerpts/Clarinet/Clarinet.mscx#"));
+
+    let incorrect = lint(&excerpt_for(Some(1)), "Excerpts/Clarinet/Clarinet.mscx");
+    assert_eq!(
+        rule_findings(&incorrect, "instrument/transposed-key"),
+        ["Excerpts/Clarinet/Clarinet.mscx#/museScore/Score/Staff[1]/Measure[1]/voice[1]/KeySig[1]"]
+    );
+
+    let incomplete = lint(&excerpt_for(None), "Excerpts/Clarinet/Clarinet.mscx");
+    assert!(rule_findings(&incomplete, "instrument/transposed-key").is_empty());
+    assert!(key_limitations(&incomplete)
+        .iter()
+        .any(|message| message.contains("concert-pitch view")));
+
+    let ignored = lint(&excerpt_for(Some(1)), "Excerpts/do_not_use/Clarinet.mscx");
+    assert!(rule_findings(&ignored, "instrument/transposed-key").is_empty());
+    assert!(key_limitations(&ignored)
+        .iter()
+        .any(|message| message.contains("concert-pitch view")));
+}
+
+#[test]
 fn voice_order_and_rest_visibility_drive_voice_rules() {
     let quarter_rest = "<Rest><durationType>quarter</durationType></Rest>";
     let hidden_rest = "<Rest><visible>0</visible><durationType>quarter</durationType></Rest>";
