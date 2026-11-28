@@ -365,12 +365,14 @@ fn middle_bar_note_is_clearer_when_split_and_tied_at_the_boundary() {
         )
     };
     let before = score(
-        r#"{"duration":{"base":"quarter","dots":1},"rest":{}},
+        r#"{"duration":{"base":"quarter"},"rest":{}},
+        {"duration":{"base":"eighth"},"rest":{}},
         {"duration":{"base":"half"},"notes":[{"pitch":{"step":"C","octave":4}}]},
         {"duration":{"base":"eighth"},"rest":{}}"#,
     );
     let after = score(
-        r#"{"duration":{"base":"quarter","dots":1},"rest":{}},
+        r#"{"duration":{"base":"quarter"},"rest":{}},
+        {"duration":{"base":"eighth"},"rest":{}},
         {"duration":{"base":"eighth"},"notes":[{"pitch":{"step":"C","octave":4},"ties":[{"target":"continuation"}]}]},
         {"duration":{"base":"quarter","dots":1},"notes":[{"id":"continuation","pitch":{"step":"C","octave":4}}]},
         {"duration":{"base":"eighth"},"rest":{}}"#,

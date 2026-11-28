@@ -4,11 +4,13 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::Finding;
-use scorelint_core::model::{EventKind, Fact, Meter, Score, Time};
+use scorelint_core::diagnostic::{Finding, Suggestion};
+use scorelint_core::model::{Event, EventKind, Fact, Meter, Score, Time};
 
 use scorelint_core::rules::validate_typed;
 use scorelint_core::{Rule, RuleResult};
+
+mod rest_grouping;
 
 pub struct MidBarRule;
 pub struct BeamRule;
@@ -70,31 +72,33 @@ fn grouped(meter: &Meter, groups: &BTreeMap<String, Vec<u32>>) -> Meter {
     meter
 }
 
-/// Beat onsets: explicit group starts, dotted beats in compound meters, or
-/// every unit in simple meters.
-fn beats(meter: &Meter) -> Vec<Time> {
-    let unit = i64::from(meter.unit);
-    if !meter.groups.is_empty() {
-        let mut sum = 0_u32;
-        return meter
-            .groups
-            .iter()
-            .map(|group| {
-                let start = Time::new(i64::from(sum), unit);
-                sum += group;
-                start
-            })
-            .collect();
-    }
-    let step = if compound(meter) { 3 } else { 1 };
-    (0..meter.count)
-        .step_by(step)
-        .map(|n| Time::new(i64::from(n), unit))
-        .collect()
+fn valid(meter: &Meter) -> bool {
+    meter.count > 0
+        && meter.unit > 0
+        && (meter.groups.is_empty()
+            || (meter.groups.iter().sum::<u32>() == meter.count && !meter.groups.contains(&0)))
 }
 
-fn compound(meter: &Meter) -> bool {
-    meter.unit >= 8 && meter.count >= 6 && meter.count % 3 == 0
+fn rest_finding(event: &Event, rests: &[Time]) -> Finding {
+    let written = rests
+        .iter()
+        .map(|rest| rest_grouping::name(*rest))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let mut finding = Finding::new(
+        MID_BAR,
+        "readability",
+        "This rest hides the beat grouping; consider a split",
+        event.location.clone(),
+    );
+    finding
+        .assumptions
+        .push("conventional rest grouping; a house style may differ".to_owned());
+    finding.suggestion = Some(Suggestion {
+        description: format!("Write {written} rests"),
+        edit: None,
+    });
+    finding
 }
 
 fn boundaries(meter: &Meter) -> Option<Vec<Time>> {
@@ -113,7 +117,7 @@ fn boundaries(meter: &Meter) -> Option<Vec<Time>> {
         }
         return Some(points);
     }
-    if compound(meter) {
+    if meter.is_compound() {
         return Some(
             (3..meter.count)
                 .step_by(3)
@@ -166,15 +170,17 @@ impl Rule for MidBarRule {
                     continue;
                 };
                 let meter = &grouped(meter, &options.meter_groups);
-                let Some(points) = boundaries(meter) else {
+                if !valid(meter) {
                     result.skipped.push(format!(
-                        "{}: meter {}/{} needs an explicit beat grouping",
+                        "{}: meter {}/{} has an unusable beat grouping",
                         part.id, meter.count, meter.unit
                     ));
                     continue;
-                };
+                }
                 result.examined += 1;
-                let on_beat = beats(meter);
+                let primary = meter.primary_boundaries();
+                let points = &primary[1..primary.len() - 1];
+                let on_beat = meter.beats();
                 for event in &measure.events {
                     if !event.rhythm_known {
                         result.skipped.push(format!(
@@ -198,20 +204,25 @@ impl Rule for MidBarRule {
                     }
                     let end = event.start + event.duration;
                     let opening = event.start == Time::from_integer(0);
+                    if event.kind == EventKind::Rest {
+                        if opening && end == meter.length() {
+                            continue;
+                        }
+                        let rests = rest_grouping::rests(meter, event.start, event.duration);
+                        if rests.len() > 1 {
+                            result.findings.push(rest_finding(event, &rests));
+                        }
+                        continue;
+                    }
                     let ends_on_boundary = end == meter.length() || points.contains(&end);
                     let conventional_three_beats = meter.count == 4
                         && meter.unit <= 4
                         && (meter.groups.is_empty() || meter.groups == [2, 2])
                         && end == Time::new(3, i64::from(meter.unit));
-                    if opening
-                        && ((event.kind == EventKind::Notes
-                            && (ends_on_boundary || conventional_three_beats))
-                            || (event.kind == EventKind::Rest && end == meter.length()))
-                    {
+                    if opening && (ends_on_boundary || conventional_three_beats) {
                         continue;
                     }
                     let syncopation = options.allow_syncopation
-                        && event.kind == EventKind::Notes
                         && on_beat.contains(&event.start)
                         && (end == meter.length() || on_beat.contains(&end));
                     if syncopation
@@ -221,15 +232,10 @@ impl Rule for MidBarRule {
                     {
                         continue;
                     }
-                    let item = if event.kind == EventKind::Rest {
-                        "rest"
-                    } else {
-                        "note value"
-                    };
                     let mut finding = Finding::new(
                         MID_BAR,
                         "readability",
-                        format!("This {item} crosses a strong beat boundary; consider a split"),
+                        "This note value crosses a strong beat boundary; consider a split",
                         event.location.clone(),
                     );
                     finding.assumptions.push(
@@ -382,11 +388,32 @@ mod tests {
     }
 
     #[test]
+    fn half_values_follow_the_metric_model() {
+        // 3/4: a half note on beat 2 is fine; a half rest there is split.
+        let note = bar((3, 4), &[(0, 2, true), (2, 4, true)]);
+        assert!(flagged("{}", note).is_empty());
+        let rest = bar((3, 4), &[(0, 2, true), (2, 4, false)]);
+        assert_eq!(flagged("{}", rest), ["e1"]);
+        // 4/4: half rests on beats 1 and 3 are conventional.
+        let rests = bar((4, 4), &[(0, 4, false), (4, 4, false)]);
+        assert!(flagged("{}", rests).is_empty());
+        // A dotted quarter rest in simple time is written as quarter + eighth.
+        let config: Config = serde_json::from_str("{}").unwrap();
+        let dotted = bar((4, 4), &[(0, 3, false), (3, 1, true), (4, 4, true)]);
+        let findings = analyze(&score(vec![part("p", vec![dotted])]), &config)
+            .unwrap()
+            .findings;
+        let suggestion = findings[0].suggestion.as_ref().unwrap();
+        assert_eq!(suggestion.description, "Write quarter + eighth rests");
+    }
+
+    #[test]
     fn meter_groups_supply_missing_groupings() {
         let five = || bar((5, 8), &[(0, 2, true), (2, 3, true)]);
-        assert!(flagged("{}", five()).is_empty());
-        let groups = r#"{"rules": {"rhythm/strong-boundary": {"options": {"meterGroups": {"5/8": [3, 2]}}}}}"#;
-        assert_eq!(flagged(groups, five()), ["e1"]);
+        // The default 3+2 grouping is primary, so a note across 3/8 is split.
+        assert_eq!(flagged("{}", five()), ["e1"]);
+        let groups = r#"{"rules": {"rhythm/strong-boundary": {"options": {"meterGroups": {"5/8": [2, 3]}}}}}"#;
+        assert!(flagged(groups, five()).is_empty());
         let bad = r#"{"rules": {"rhythm/strong-boundary": {"options": {"meterGroups": {"5/8": [3, 3]}}}}}"#;
         let config: Config = serde_json::from_str(bad).unwrap();
         assert!(analyze(&score(vec![part("p", vec![five()])]), &config).is_err());

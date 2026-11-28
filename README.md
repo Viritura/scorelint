@@ -15,6 +15,7 @@ Requirements: Rust and Cargo 1.85 or newer. From this repository:
 cargo run -p scorelint-cli -- fixtures/orchestral-demo.mnx
 cargo run -p scorelint-cli -- fixtures/orchestral-demo.musicxml
 cargo run -p scorelint-cli -- fixtures/orchestral-demo.mscx
+cargo run -p scorelint-cli -- --verbose fixtures/orchestral-demo.mnx
 cargo run -p scorelint-cli -- --format json fixtures/orchestral-demo.mnx
 cargo run -p scorelint-cli -- --format sarif fixtures/orchestral-demo.musicxml
 ```
@@ -81,8 +82,17 @@ Some material is reported as a limitation instead:
 
 Dorico pitches are read as concert pitch.
 
-The text output shows findings with their confidence, a short excerpt of the
-music, and the evidence behind heuristic suggestions, then incomplete checks.
+The default text output shows one compact line per finding with its part, bar,
+beat, staff, voice, rule, message, and confidence where available, followed
+by incomplete checks and a summary per rule. Beats follow the bar's time
+signature (dotted beats in compound meters); `beat 2 + 1/2` means half a beat
+after beat 2. Without a time signature the position is an offset from the
+start of the bar in whole notes (for example, `offset 3/8`).
+Source selectors identify findings without a bar or position.
+Use `-v` or `--verbose` to include source coordinates and selectors, musical
+excerpts, assumptions, suggestions, and evidence. Findings are never grouped
+or dropped to shorten the output. Verbosity does not affect JSON, SARIF,
+analysis, or exit status.
 JSON has a top-level
 `schemaVersion` and `files` array, each with a path and a report. SARIF 2.1.0
 stores Scorelint coverage and limitations in run properties, and maps
@@ -146,12 +156,27 @@ Overrides are important for ambiguous names, scordatura, player abilities, and
 different orchestral conventions. Spelling suggestions are local, conservative
 proposals. They do not optimize an entire phrase or change the score.
 
-The strong-boundary check allows a note starting at the barline to fill the bar
-or end on a strong boundary, as well as a dotted half at the beginning of
-ordinary 4/4. It flags a half note at the start of 6/8, for example, because
-its duration hides the second dotted-quarter beat. With `allowSyncopation`
-(default true), a note that starts and ends on beats may cross a boundary, as
-in quarter, half, quarter in 4/4; rests are never exempt.
+The strong-boundary check uses the same metric model as Viritura's editor.
+Meters without explicit groups use conventional beats (3+2 for 5/8, 3+2+2 for
+7/8, 3+3+2 for 8/8, dotted beats for 6/8, 9/8, 12/8, and 6/4). Explicit,
+`meterGroups`, or irregular groupings make every group boundary primary, so
+8/8 is never split at 4/8; meters with equal beats expose the half bar when
+the number of beats is even, and otherwise only the barline is primary.
+
+Rests follow conventional rest grouping: a rest starting on a beat may extend
+to the next primary boundary, and a rest starting off the beat stops at the
+next beat. Simple meters use undotted rests that start on a multiple of their
+own value, so a half rest on beat 2 of 4/4 or 3/4 becomes quarter + quarter,
+and a dotted quarter rest becomes quarter + eighth. Compound meters allow
+dotted rests. A rest that fills the bar is never flagged. Each rest finding
+suggests the conventional rests.
+
+Notes may start at the barline and fill the bar or end on a primary boundary,
+and a dotted half may open ordinary 4/4. A half note at the start of 6/8 is
+flagged because it hides the second dotted-quarter beat. With
+`allowSyncopation` (default true), a note that starts and ends on beats may
+cross a boundary, as in quarter, half, quarter in 4/4, or a half note on beat 2
+of 3/4.
 
 ## Configuration
 

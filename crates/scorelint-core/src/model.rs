@@ -201,6 +201,93 @@ impl Meter {
     pub fn length(&self) -> Time {
         Time::new(i64::from(self.count), i64::from(self.unit))
     }
+
+    /// Beat groups in units of `unit`: the explicit groups, or the
+    /// conventional grouping for the meter.
+    pub fn structure(&self) -> Vec<u32> {
+        if self.groups.is_empty() {
+            default_structure(self.count, self.unit)
+        } else {
+            self.groups.clone()
+        }
+    }
+
+    /// Whether every beat is a dotted group of three units, as in 6/8 or 6/4.
+    pub fn is_compound(&self) -> bool {
+        let structure = self.structure();
+        !structure.is_empty() && structure.iter().all(|group| *group == 3)
+    }
+
+    /// Beat onsets, one per group of [`Meter::structure`].
+    pub fn beats(&self) -> Vec<Time> {
+        let mut boundaries = self.beat_boundaries();
+        boundaries.pop();
+        boundaries
+    }
+
+    /// Beat-group boundaries, including the start and end of the bar.
+    pub fn beat_boundaries(&self) -> Vec<Time> {
+        if self.unit == 0 {
+            return Vec::new();
+        }
+        let mut sum = 0_u32;
+        let mut boundaries = vec![Time::from_integer(0)];
+        for group in self.structure() {
+            sum += group;
+            boundaries.push(Time::new(i64::from(sum), i64::from(self.unit)));
+        }
+        boundaries
+    }
+
+    /// The primary metric regions, including the start and end of the bar.
+    /// Written and irregular groupings make every group primary, so 8/8 as
+    /// 3+3+2 is never split at 4/8. Equal beats expose the half bar when
+    /// their number is even; otherwise only the barline is primary.
+    pub fn primary_boundaries(&self) -> Vec<Time> {
+        if self.unit == 0 {
+            return Vec::new();
+        }
+        let structure = self.structure();
+        let irregular = structure.windows(2).any(|pair| pair[0] != pair[1]);
+        if !self.groups.is_empty() || irregular {
+            return self.beat_boundaries();
+        }
+        let length = self.length();
+        if structure.len() % 2 == 0 {
+            vec![Time::from_integer(0), length / 2, length]
+        } else {
+            vec![Time::from_integer(0), length]
+        }
+    }
+}
+
+/// Standard engraving practice: irregular eighth meters group as 3+2,
+/// 3+2+2, and 3+3+2; multiples of three are compound; other short-unit
+/// meters group by quarter notes; all else beats on every unit.
+fn default_structure(count: u32, unit: u32) -> Vec<u32> {
+    if unit >= 8 {
+        match count {
+            5 => return vec![3, 2],
+            7 => return vec![3, 2, 2],
+            8 => return vec![3, 3, 2],
+            _ => {}
+        }
+    }
+    if count % 3 == 0 && (unit >= 8 || count > 3) {
+        return vec![3; (count / 3) as usize];
+    }
+    if unit >= 8 {
+        let quarter = unit / 4;
+        let mut groups = Vec::new();
+        let mut remaining = count;
+        while remaining > 0 {
+            let group = quarter.min(remaining);
+            groups.push(group);
+            remaining -= group;
+        }
+        return groups;
+    }
+    vec![1; count as usize]
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

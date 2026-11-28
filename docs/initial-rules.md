@@ -102,15 +102,19 @@ coverage.
 ### `rhythm/strong-boundary` and `rhythm/beam-boundary` (suggestion, info)
 
 - **Finding:** a half note starting on the second eighth of 6/8; a beam
-  across the middle of 4/4; a half rest starting on beat 2 of 4/4.
+  across the middle of 4/4; a half rest starting on beat 2 of 4/4 or 3/4; a
+  quarter rest on the second eighth of 4/4.
 - **Non-finding:** quarter, half, quarter in 4/4 with `allowSyncopation`
-  (default true); a beam following an explicit `2+2+3` grouping in 7/8.
-- **Unavailable:** a meter without a known grouping, such as 5/8 without
-  groups, unless `meterGroups` supplies one. Tuplets are partial.
+  (default true); half rests on beats 1 and 3 of 4/4; a dotted quarter rest
+  on a 6/8 beat; a beam following an explicit `2+2+3` grouping in 7/8.
+- **Unavailable:** for beams, a meter without a known grouping, such as 5/8
+  without groups, unless `meterGroups` supplies one. The strong-boundary check
+  uses conventional default groupings instead. Tuplets are partial.
 
 Options: `meterGroups` maps a meter such as `"7/8"` to beat groups in that
-meter's unit, used when the source has none. `allowSyncopation` (strong
-boundary only) allows a note, not a rest, that starts and ends on beats.
+meter's unit, used when the source has none; for strong boundaries every
+group boundary then becomes primary. `allowSyncopation` (strong boundary only)
+allows a note, not a rest, that starts and ends on beats.
 
 ## Spelling
 

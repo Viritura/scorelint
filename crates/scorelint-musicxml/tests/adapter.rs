@@ -182,7 +182,7 @@ fn mismatched_notated_value_is_not_analyzed_as_a_confident_rhythm() {
       <part-list><score-part id="p"><part-name>Viola</part-name></score-part></part-list>
       <part id="p"><measure number="1">
         <attributes><divisions>2</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
-        <note><rest/><duration>3</duration><type>quarter</type><dot/></note>
+        <note><pitch><step>C</step><octave>4</octave></pitch><duration>3</duration><type>quarter</type><dot/></note>
         <note><rest/><duration>2</duration><type>half</type></note>
       </measure></part>
     </score-partwise>"#;
