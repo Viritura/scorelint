@@ -289,7 +289,8 @@ response, limits, and error behavior. The protocol is experimental.
 The same rules and adapters compile to `wasm32-unknown-unknown`.
 `scorelint_wasm::analyze(source, format, configJson)` returns report JSON or
 throws an error. Format is `mnx`, `musicxml`, or `musescore` (`.mscx` text).
-`analyzeMscz(bytes, fileName, configJson)` takes a `.mscz` as a `Uint8Array`.
+`analyzeMscz(bytes, fileName, configJson)` takes a `.mscz` as a `Uint8Array`,
+and `analyzeMxl(bytes, configJson)` takes a compressed MusicXML `.mxl`.
 External plugins are marked `notChecked` in this environment.
 
 To create JavaScript bindings, use the `wasm-bindgen-cli` version matching the

@@ -30,6 +30,12 @@ pub fn analyze_mscz_json(
     report_json(&score, config_json)
 }
 
+/// Analyze a compressed MusicXML `.mxl` archive.
+pub fn analyze_mxl_json(bytes: &[u8], config_json: &str) -> Result<String, String> {
+    let score = scorelint_musicxml::parse_mxl(bytes).map_err(|error| error.to_string())?;
+    report_json(&score, config_json)
+}
+
 fn report_json(score: &scorelint_core::model::Score, config_json: &str) -> Result<String, String> {
     let config: Config = serde_json::from_str(config_json)
         .map_err(|error| format!("invalid configuration: {error}"))?;
@@ -56,6 +62,11 @@ pub fn analyze_mscz_wasm(
 ) -> Result<String, JsValue> {
     analyze_mscz_json(bytes, file_name.as_deref(), config_json)
         .map_err(|error| JsValue::from_str(&error))
+}
+
+#[wasm_bindgen(js_name = analyzeMxl)]
+pub fn analyze_mxl_wasm(bytes: &[u8], config_json: &str) -> Result<String, JsValue> {
+    analyze_mxl_json(bytes, config_json).map_err(|error| JsValue::from_str(&error))
 }
 
 #[cfg(test)]
