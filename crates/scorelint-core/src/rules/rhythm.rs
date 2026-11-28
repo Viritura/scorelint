@@ -1,14 +1,100 @@
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::Value;
+
 use crate::config::{Config, Level};
 use crate::diagnostic::Finding;
 use crate::model::{EventKind, Fact, Meter, Score, Time};
 
-use super::{Rule, RuleResult};
+use super::{validate_typed, Rule, RuleResult};
 
 pub struct MidBarRule;
 pub struct BeamRule;
 
 const MID_BAR: &str = "rhythm/strong-boundary";
 const BEAMS: &str = "rhythm/beam-boundary";
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct MidBarOptions {
+    meter_groups: BTreeMap<String, Vec<u32>>,
+    allow_syncopation: bool,
+}
+
+impl Default for MidBarOptions {
+    fn default() -> Self {
+        Self {
+            meter_groups: BTreeMap::new(),
+            allow_syncopation: true,
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct BeamOptions {
+    meter_groups: BTreeMap<String, Vec<u32>>,
+}
+
+/// Checks `meterGroups` after `validate_typed` has accepted the options' shape.
+fn validate_groups(options: &Value) -> Result<(), String> {
+    let Some(groups) = options.get("meterGroups") else {
+        return Ok(());
+    };
+    let groups: BTreeMap<String, Vec<u32>> =
+        serde_json::from_value(groups.clone()).map_err(|e| e.to_string())?;
+    for (meter, beats) in &groups {
+        let (count, unit) = meter
+            .split_once('/')
+            .and_then(|(c, u)| Some((c.parse::<u32>().ok()?, u.parse::<u32>().ok()?)))
+            .ok_or_else(|| format!("meterGroups key {meter:?} is not a meter such as \"7/8\""))?;
+        if unit == 0 || beats.contains(&0) || beats.iter().sum::<u32>() != count {
+            return Err(format!(
+                "meterGroups {meter:?} must be positive groups summing to {count}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The meter, with groups from `meterGroups` when the source gives none.
+fn grouped(meter: &Meter, groups: &BTreeMap<String, Vec<u32>>) -> Meter {
+    let mut meter = meter.clone();
+    if meter.groups.is_empty() {
+        if let Some(beats) = groups.get(&format!("{}/{}", meter.count, meter.unit)) {
+            meter.groups.clone_from(beats);
+        }
+    }
+    meter
+}
+
+/// Beat onsets: explicit group starts, dotted beats in compound meters, or
+/// every unit in simple meters.
+fn beats(meter: &Meter) -> Vec<Time> {
+    let unit = i64::from(meter.unit);
+    if !meter.groups.is_empty() {
+        let mut sum = 0_u32;
+        return meter
+            .groups
+            .iter()
+            .map(|group| {
+                let start = Time::new(i64::from(sum), unit);
+                sum += group;
+                start
+            })
+            .collect();
+    }
+    let step = if compound(meter) { 3 } else { 1 };
+    (0..meter.count)
+        .step_by(step)
+        .map(|n| Time::new(i64::from(n), unit))
+        .collect()
+}
+
+fn compound(meter: &Meter) -> bool {
+    meter.unit >= 8 && meter.count >= 6 && meter.count % 3 == 0
+}
 
 fn boundaries(meter: &Meter) -> Option<Vec<Time>> {
     if meter.unit == 0 || meter.count == 0 {
@@ -26,7 +112,7 @@ fn boundaries(meter: &Meter) -> Option<Vec<Time>> {
         }
         return Some(points);
     }
-    if meter.unit >= 8 && meter.count >= 6 && meter.count % 3 == 0 {
+    if compound(meter) {
         return Some(
             (3..meter.count)
                 .step_by(3)
@@ -59,12 +145,18 @@ impl Rule for MidBarRule {
         &[Fact::Rhythm, Fact::Meter]
     }
 
+    fn validate_options(&self, options: &Value) -> Result<(), String> {
+        validate_typed::<MidBarOptions>(options)?;
+        validate_groups(options)
+    }
+
     fn check(&self, score: &Score, config: &Config) -> RuleResult {
         let mut result = RuleResult::default();
         for part in &score.parts {
             if config.level(MID_BAR, Some(&part.id), self.default_level()) == Level::Off {
                 continue;
             }
+            let options: MidBarOptions = config.options(MID_BAR, Some(&part.id));
             for measure in &part.measures {
                 let Some(meter) = &measure.meter else {
                     result
@@ -72,6 +164,7 @@ impl Rule for MidBarRule {
                         .push(format!("{}: some measures have no known meter", part.id));
                     continue;
                 };
+                let meter = &grouped(meter, &options.meter_groups);
                 let Some(points) = boundaries(meter) else {
                     result.skipped.push(format!(
                         "{}: meter {}/{} needs an explicit beat grouping",
@@ -80,6 +173,7 @@ impl Rule for MidBarRule {
                     continue;
                 };
                 result.examined += 1;
+                let on_beat = beats(meter);
                 for event in &measure.events {
                     if !event.rhythm_known {
                         result.skipped.push(format!(
@@ -115,9 +209,14 @@ impl Rule for MidBarRule {
                     {
                         continue;
                     }
-                    if !points
-                        .iter()
-                        .any(|point| event.start < *point && end > *point)
+                    let syncopation = options.allow_syncopation
+                        && event.kind == EventKind::Notes
+                        && on_beat.contains(&event.start)
+                        && (end == meter.length() || on_beat.contains(&end));
+                    if syncopation
+                        || !points
+                            .iter()
+                            .any(|point| event.start < *point && end > *point)
                     {
                         continue;
                     }
@@ -157,6 +256,11 @@ impl Rule for BeamRule {
         &[Fact::Beams, Fact::Meter]
     }
 
+    fn validate_options(&self, options: &Value) -> Result<(), String> {
+        validate_typed::<BeamOptions>(options)?;
+        validate_groups(options)
+    }
+
     fn check(&self, score: &Score, config: &Config) -> RuleResult {
         let mut result = RuleResult::default();
         result
@@ -166,8 +270,13 @@ impl Rule for BeamRule {
             if config.level(BEAMS, Some(&part.id), self.default_level()) == Level::Off {
                 continue;
             }
+            let options: BeamOptions = config.options(BEAMS, Some(&part.id));
             for measure in &part.measures {
-                let Some(points) = measure.meter.as_ref().and_then(boundaries) else {
+                let Some(points) = measure
+                    .meter
+                    .as_ref()
+                    .and_then(|meter| boundaries(&grouped(meter, &options.meter_groups)))
+                else {
                     result.skipped.push(format!(
                         "{}: some beam groups have no known metric grouping",
                         part.id
@@ -209,6 +318,78 @@ impl Rule for BeamRule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Measure;
+    use crate::pitch::{Pitch, Step};
+    use crate::rules::analyze;
+    use crate::rules::test_support::{event, measure, part, score};
+
+    const C4: Pitch = Pitch {
+        step: Step::C,
+        alter: 0,
+        octave: 4,
+    };
+
+    /// One measure from `(start, duration, is_note)` triples in eighths.
+    fn bar(meter: (u32, u32), events: &[(i64, i64, bool)]) -> Measure {
+        let events = events
+            .iter()
+            .enumerate()
+            .map(|(n, &(start, length, note))| {
+                let pitches: &[Pitch] = if note { &[C4] } else { &[] };
+                event(
+                    &format!("e{n}"),
+                    "1",
+                    Time::new(start, 8),
+                    Time::new(length, 8),
+                    pitches,
+                )
+            })
+            .collect();
+        let mut measure = measure(0, events);
+        measure.meter = Some(Meter {
+            count: meter.0,
+            unit: meter.1,
+            groups: Vec::new(),
+        });
+        measure
+    }
+
+    fn flagged(config: &str, measure: Measure) -> Vec<String> {
+        let config: Config = serde_json::from_str(config).unwrap();
+        analyze(&score(vec![part("p", vec![measure])]), &config)
+            .unwrap()
+            .findings
+            .into_iter()
+            .filter(|f| f.rule_id == MID_BAR)
+            .map(|f| f.location.selector)
+            .collect()
+    }
+
+    #[test]
+    fn syncopation_on_beats_is_allowed_by_default() {
+        let quarter_half_quarter = || bar((4, 4), &[(0, 2, true), (2, 4, true), (6, 2, true)]);
+        assert!(flagged("{}", quarter_half_quarter()).is_empty());
+        let strict =
+            r#"{"rules": {"rhythm/strong-boundary": {"options": {"allowSyncopation": false}}}}"#;
+        assert_eq!(flagged(strict, quarter_half_quarter()), ["e1"]);
+        // Rests are never exempt: a half rest on beat 2.
+        let rest = bar((4, 4), &[(0, 2, true), (2, 4, false), (6, 2, true)]);
+        assert_eq!(flagged("{}", rest), ["e1"]);
+        // A half note on the second eighth of 6/8 does not start on a beat.
+        let compound = bar((6, 8), &[(0, 1, true), (1, 4, true), (5, 1, true)]);
+        assert_eq!(flagged("{}", compound), ["e1"]);
+    }
+
+    #[test]
+    fn meter_groups_supply_missing_groupings() {
+        let five = || bar((5, 8), &[(0, 2, true), (2, 3, true)]);
+        assert!(flagged("{}", five()).is_empty());
+        let groups = r#"{"rules": {"rhythm/strong-boundary": {"options": {"meterGroups": {"5/8": [3, 2]}}}}}"#;
+        assert_eq!(flagged(groups, five()), ["e1"]);
+        let bad = r#"{"rules": {"rhythm/strong-boundary": {"options": {"meterGroups": {"5/8": [3, 3]}}}}}"#;
+        let config: Config = serde_json::from_str(bad).unwrap();
+        assert!(analyze(&score(vec![part("p", vec![five()])]), &config).is_err());
+    }
 
     #[test]
     fn boundaries_follow_compound_and_explicit_groups() {
