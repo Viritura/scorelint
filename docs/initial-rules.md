@@ -144,7 +144,10 @@ Options: `minLength` is the number of notes in the run, default 4.
 ## Voices
 
 Voice order comes from the source. MuseScore voice 1 is primary. MNX voice
-labels have no defined order, so both rules report not checked for MNX.
+labels have no defined order. For scores using Viritura's per-staff sequence
+order, each rule can opt in with `assumeMnxSequenceOrder: true`, treating the
+first present sequence per staff as primary. Coverage remains partial because
+omitted or reordered sequences cannot establish the original voice order.
 
 ### `voice/secondary-without-primary` (suggestion, info)
 
@@ -155,11 +158,19 @@ labels have no defined order, so both rules report not checked for MNX.
 - **Unavailable:** voice order unknown.
 
 Options: `minMeasures` is the number of consecutive measures required,
-default 2.
+default 2. `assumeMnxSequenceOrder` is off by default.
 
 ### `voice/stray-rest` (suggestion, info)
 
-- **Finding:** voice 2 in a measure contains only visible rests.
-- **Non-finding:** hidden rests; rests in a voice that also has notes in the
-  same measure; rests in voice 1.
+- **Finding:** voice 2 in a measure contains only visible rests; or a visible
+  voice 2 rest has the same position and duration as a visible rest in voice 1
+  (one finding per voice per measure).
+- **Non-finding:** hidden rests; rests in voice 1; a secondary rest where the
+  other voice has notes, such as each voice's own entry point; partially
+  overlapping rests.
 - **Unavailable:** voice order or rest visibility unknown.
+
+Options: `assumeMnxSequenceOrder` is off by default. `duplicateRests` is on by
+default; set it to false to report only measures of rests. MNX does not record
+rendered rest visibility, so unknown-visibility rests are not reported as
+visible.

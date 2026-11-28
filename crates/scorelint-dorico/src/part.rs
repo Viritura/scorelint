@@ -300,6 +300,7 @@ impl Builder<'_, '_, '_> {
                     rhythm_known: false,
                     arpeggiated: false,
                     voice_order: None,
+                    sequence_order: None,
                     visible: None,
                     notes,
                 });

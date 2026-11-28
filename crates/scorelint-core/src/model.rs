@@ -224,6 +224,10 @@ pub struct Event {
     /// source orders voices rather than labelling them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_order: Option<u32>,
+    /// Position of the source sequence among sequences on the same staff.
+    /// This is not necessarily a semantic voice order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence_order: Option<u32>,
     /// Whether the event is printed, when the source records visibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,

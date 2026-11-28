@@ -96,8 +96,8 @@ Warnings and informational findings alone do not fail a command.
 | `spelling/melodic-interval` | info | `allow` | Augmented and diminished melodic intervals, with a respelling that keeps both neighbouring intervals ordinary. `A1`, `A4`, and `d5` are allowed by default. |
 | `spelling/chromatic-direction` | info | `minLength` | Ascending-sharp and descending-flat advice for chromatic runs of at least `minLength` notes (default 4), tempered by the written key. |
 | `spelling/accidental-churn` | info | | Adjacent accidental changes on one letter where another spelling fits the key signature. |
-| `voice/secondary-without-primary` | info | `minMeasures` | A secondary voice holding notes while voice 1 is empty for `minMeasures` consecutive measures (default 2). Needs voice order, which only MuseScore records. |
-| `voice/stray-rest` | info | | Visible rests in a secondary voice that has no notes in the measure. |
+| `voice/secondary-without-primary` | info | `minMeasures`, `assumeMnxSequenceOrder` | A secondary voice holding notes while voice 1 is empty for `minMeasures` consecutive measures (default 2). |
+| `voice/stray-rest` | info | `assumeMnxSequenceOrder`, `duplicateRests` | Visible rests in a secondary voice that has no notes in the measure, and secondary-voice rests that duplicate a visible rest in another voice at the same position and duration (`duplicateRests`, default true). |
 
 `checked`, `partial`, `notChecked`, and `disabled` are reported per rule.
 `checked` means the implemented subset was examined, not that every possible
@@ -107,6 +107,28 @@ other checks partial. Melodic spelling passages follow one voice on one staff
 and continue across a barline when the voice is continuous. `rhythm/tie-pitch`
 is not checked for MusicXML or Dorico, which pair ties by pitch. A `--strict`
 run also fails for an unmatched ignore.
+
+MuseScore records voice order. MNX sequences represent voices, but MNX voice
+names are opaque and do not specify which voice is primary. For scores that
+use Viritura's per-staff sequence order, opt in separately for either voice
+rule with `"options": { "assumeMnxSequenceOrder": true }`. The first present
+sequence on each staff is treated as voice 1. Coverage remains partial because
+omitted or reordered sequences cannot establish the original voice order.
+Parts with cross-staff events cannot currently use this sequence-order check.
+MNX does not record whether a rest is actually rendered, so `voice/stray-rest`
+does not report rests with unknown visibility.
+
+For example, to opt in both rules in a score's configuration:
+
+```json
+{
+  "version": 1,
+  "rules": {
+    "voice/secondary-without-primary": { "options": { "assumeMnxSequenceOrder": true } },
+    "voice/stray-rest": { "options": { "assumeMnxSequenceOrder": true } }
+  }
+}
+```
 
 Instrument names are inferred narrowly when an explicit sound ID is unavailable.
 Overrides are important for ambiguous names, scordatura, player abilities, and

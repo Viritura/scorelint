@@ -630,6 +630,7 @@ fn parse_part(
                 Fact::TieEndpoints,
                 Fact::Beams,
                 Fact::Glissandi,
+                Fact::Voices,
             ] {
                 pending.limit(
                     fact,
@@ -667,6 +668,7 @@ fn parse_part(
             measure_index,
         )?);
         if let Some(sequences) = raw_measure.get("sequences") {
+            let mut staff_sequence_counts = BTreeMap::<u32, u32>::new();
             for (sequence_index, raw_sequence) in
                 array(sequences, &format!("{measure_path}/sequences"))?
                     .iter()
@@ -674,6 +676,8 @@ fn parse_part(
             {
                 let seq_path = format!("{measure_path}/sequences/{sequence_index}");
                 let staff = staff(raw_sequence, &seq_path, 1)?;
+                let sequence_order = staff_sequence_counts.entry(staff).or_default();
+                *sequence_order += 1;
                 let default_voice = format!("sequence-{}", sequence_index + 1);
                 let voice =
                     optional_string(raw_sequence, "voice", &seq_path)?.unwrap_or(&default_voice);
@@ -683,6 +687,7 @@ fn parse_part(
                     measure_index,
                     voice,
                     staff,
+                    sequence_order: *sequence_order,
                     transposition,
                     written_adjustment,
                 };
@@ -721,6 +726,7 @@ fn parse_part(
                         rhythm_known: true,
                         arpeggiated: false,
                         voice_order: None,
+                        sequence_order: Some(ctx.sequence_order),
                         visible: None,
                         notes: Vec::new(),
                     });
@@ -795,6 +801,7 @@ pub fn parse(input: &str) -> Result<Score> {
             Fact::Clef,
             Fact::Beams,
             Fact::Glissandi,
+            Fact::Voices,
         ] {
             limitations.push(Limitation {
                 fact,

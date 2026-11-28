@@ -133,12 +133,12 @@ continue across barlines.
 
 | Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `voice/secondary-without-primary` | A secondary voice carries notes for several measures while the primary voice on that staff has none, which often means music was entered in the wrong voice | VOICE, DUR | suggestion | prototype; voice order from MuseScore only |
-| `voice/stray-rest` | A secondary voice contains only visible rests in a measure, which is often left over from editing | VOICE, DUR, VISIBLE | suggestion | prototype |
+| `voice/secondary-without-primary` | A secondary voice carries notes for several measures while the primary voice on that staff has none, which often means music was entered in the wrong voice | VOICE, DUR | suggestion | prototype; MuseScore or opt-in MNX ordering |
+| `voice/stray-rest` | A secondary voice contains only visible rests in a measure, or a visible secondary rest duplicates another voice's rest at the same position, which is often left over from editing | VOICE, DUR, VISIBLE | suggestion | prototype |
 
-Voice roles come from the source format, not from opaque labels. MuseScore and
-Dorico number voices; MNX voice labels have no defined order, so these checks
-are not evaluated for MNX until a source supplies an order.
+Voice roles come from the source format, not from opaque labels. MuseScore
+provides voice order; MNX voice labels have no defined order. An opt-in per-staff
+sequence-order assumption enables these checks for MNX with partial coverage.
 
 ## Rhythm and notation
 

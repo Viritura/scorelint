@@ -3,6 +3,200 @@ use scorelint_core::pitch::{Pitch, Step};
 use scorelint_core::Time;
 
 #[test]
+fn voice_checks_use_per_staff_sequence_order_only_when_requested() {
+    let input = r#"{
+      "mnx":{"version":1},
+      "global":{"measures":[{"time":{"count":4,"unit":4}},{},{}]},
+      "parts":[{"id":"p","measures":[
+        {"sequences":[
+          {"voice":"primary","content":[],"fullMeasure":{}},
+          {"staff":2,"content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":3}}]}]},
+          {"voice":"secondary","content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]}
+        ]},
+        {"sequences":[
+          {"staff":2,"content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":3}}]}]},
+          {"voice":"primary","content":[{"duration":{"base":"whole"},"rest":{}}]},
+          {"voice":"secondary","content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]}
+        ]},
+        {"sequences":[
+          {"content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]},
+          {"content":[],"fullMeasure":{}}
+        ]}
+      ]}]
+    }"#;
+    let score = scorelint_mnx::parse(input).unwrap();
+    let first = &score.parts[0].measures[0].events;
+    assert_eq!(
+        first
+            .iter()
+            .map(|event| (event.staff, event.sequence_order))
+            .collect::<Vec<_>>(),
+        [(1, Some(1)), (2, Some(1)), (1, Some(2))]
+    );
+    let default = scorelint_rules::analyze(&score, &Default::default()).unwrap();
+    for rule in ["voice/secondary-without-primary", "voice/stray-rest"] {
+        assert!(default.coverage.iter().any(|entry| {
+            entry.rule_id == rule && entry.status == scorelint_core::CoverageStatus::NotChecked
+        }));
+    }
+
+    let one_rule = serde_json::from_str(
+        r#"{"rules":{"voice/secondary-without-primary":{"options":{"assumeMnxSequenceOrder":true}}}}"#,
+    )
+    .unwrap();
+    let one_report = scorelint_rules::analyze(&score, &one_rule).unwrap();
+    assert!(one_report.coverage.iter().any(|entry| {
+        entry.rule_id == "voice/stray-rest"
+            && entry.status == scorelint_core::CoverageStatus::NotChecked
+    }));
+
+    let config = serde_json::from_str(
+        r#"{"rules":{
+          "voice/secondary-without-primary":{"options":{"assumeMnxSequenceOrder":true}},
+          "voice/stray-rest":{"options":{"assumeMnxSequenceOrder":true}}
+        }}"#,
+    )
+    .unwrap();
+    let report = scorelint_rules::analyze(&score, &config).unwrap();
+    let findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.rule_id.starts_with("voice/"))
+        .collect();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].rule_id, "voice/secondary-without-primary");
+    assert_eq!(
+        findings[0].location.selector,
+        "/parts/0/measures/0/sequences/2/content/0"
+    );
+    assert!(findings[0]
+        .assumptions
+        .iter()
+        .any(|assumption| assumption.contains("sequences are treated as ordered")));
+    for rule in ["voice/secondary-without-primary", "voice/stray-rest"] {
+        assert!(report.coverage.iter().any(|entry| {
+            entry.rule_id == rule
+                && entry.status == scorelint_core::CoverageStatus::Partial
+                && entry
+                    .reasons
+                    .iter()
+                    .any(|reason| reason.contains("omitted"))
+        }));
+    }
+    assert!(report.coverage.iter().any(|entry| {
+        entry.rule_id == "voice/stray-rest"
+            && entry
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("rest visibility"))
+    }));
+}
+
+#[test]
+fn cross_staff_sequence_order_is_not_guessed() {
+    let input = r#"{
+      "mnx":{"version":1},"global":{"measures":[{"time":{"count":4,"unit":4}}]},
+      "parts":[{"id":"p","measures":[{"sequences":[
+        {"content":[{"staff":2,"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]}
+      ]}]}]
+    }"#;
+    let score = scorelint_mnx::parse(input).unwrap();
+    assert_eq!(score.parts[0].measures[0].events[0].sequence_order, None);
+    let config = serde_json::from_str(
+        r#"{"rules":{"voice/secondary-without-primary":{"options":{"assumeMnxSequenceOrder":true}}}}"#,
+    )
+    .unwrap();
+    let report = scorelint_rules::analyze(&score, &config).unwrap();
+    assert!(report.coverage.iter().any(|entry| {
+        entry.rule_id == "voice/secondary-without-primary"
+            && entry.status == scorelint_core::CoverageStatus::NotChecked
+    }));
+}
+
+#[test]
+fn unsupported_tremolo_breaks_secondary_voice_runs() {
+    let input = r#"{
+      "mnx":{"version":1},
+      "global":{"measures":[{"time":{"count":4,"unit":4}},{},{}]},
+      "parts":[{"id":"p","measures":[
+        {"sequences":[
+          {"content":[],"fullMeasure":{}},
+          {"content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]}
+        ]},
+        {"sequences":[
+          {"content":[{
+            "type":"tremolo","marks":2,"outer":{"multiple":1,"duration":{"base":"whole"}},
+            "content":[
+              {"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]},
+              {"duration":{"base":"whole"},"notes":[{"pitch":{"step":"D","octave":4}}]}
+            ]
+          }]},
+          {"content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]}
+        ]},
+        {"sequences":[
+          {"content":[],"fullMeasure":{}},
+          {"content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]}
+        ]}
+      ]}]
+    }"#;
+    let score = scorelint_mnx::parse(input).unwrap();
+    let config = serde_json::from_str(
+        r#"{"rules":{"voice/secondary-without-primary":{"options":{"assumeMnxSequenceOrder":true}}}}"#,
+    )
+    .unwrap();
+    let report = scorelint_rules::analyze(&score, &config).unwrap();
+    assert!(!report
+        .findings
+        .iter()
+        .any(|finding| finding.rule_id == "voice/secondary-without-primary"));
+    assert!(report.coverage.iter().any(|entry| {
+        entry.rule_id == "voice/secondary-without-primary"
+            && entry
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("tremolo"))
+    }));
+}
+
+#[test]
+fn measure_repeats_are_not_checked_as_written_voices() {
+    let input = r#"{
+      "mnx":{"version":1},
+      "global":{"measures":[{"time":{"count":4,"unit":4}},{},{}]},
+      "parts":[{"id":"p","measures":[
+        {"sequences":[
+          {"content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]}
+        ]},
+        {"measureRepeat":{"number":1},"sequences":[
+          {"content":[],"fullMeasure":{}},
+          {"content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]}
+        ]},
+        {"measureRepeat":{"number":1},"sequences":[
+          {"content":[],"fullMeasure":{}},
+          {"content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]}
+        ]}
+      ]}]
+    }"#;
+    let score = scorelint_mnx::parse(input).unwrap();
+    let config = serde_json::from_str(
+        r#"{"rules":{"voice/secondary-without-primary":{"options":{"assumeMnxSequenceOrder":true}}}}"#,
+    )
+    .unwrap();
+    let report = scorelint_rules::analyze(&score, &config).unwrap();
+    assert!(!report
+        .findings
+        .iter()
+        .any(|finding| finding.rule_id == "voice/secondary-without-primary"));
+    assert!(report.coverage.iter().any(|entry| {
+        entry.rule_id == "voice/secondary-without-primary"
+            && entry
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("repeats"))
+    }));
+}
+
+#[test]
 fn transposes_sounding_pitch_and_flips_written_key() {
     let input = r#"{
       "mnx":{"version":1},

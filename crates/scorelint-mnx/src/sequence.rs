@@ -25,6 +25,7 @@ pub struct Context<'a> {
     pub measure_index: usize,
     pub voice: &'a str,
     pub staff: u32,
+    pub sequence_order: u32,
     pub transposition: Transposition,
     pub written_adjustment: Option<i16>,
 }
@@ -263,6 +264,11 @@ fn event(
             }
         }
     }
+    let sequence_order = (event_staff == ctx.staff
+        && notes
+            .iter()
+            .all(|note| note.location.staff == Some(ctx.staff)))
+    .then_some(ctx.sequence_order);
     Ok(Event {
         id: id.map(str::to_owned),
         location,
@@ -277,6 +283,7 @@ fn event(
         rhythm_known: true,
         arpeggiated: false,
         voice_order: None,
+        sequence_order,
         visible: None,
         notes,
     })
@@ -337,6 +344,7 @@ pub fn content(
                     rhythm_known: true,
                     arpeggiated: false,
                     voice_order: None,
+                    sequence_order: Some(ctx.sequence_order),
                     visible: None,
                     notes: Vec::new(),
                 });
@@ -397,6 +405,7 @@ pub fn content(
                     Fact::TieEndpoints,
                     Fact::Beams,
                     Fact::Glissandi,
+                    Fact::Voices,
                 ] {
                     pending.limit(
                         fact,
@@ -418,6 +427,7 @@ pub fn content(
                     rhythm_known: false,
                     arpeggiated: false,
                     voice_order: None,
+                    sequence_order: Some(ctx.sequence_order),
                     visible: None,
                     notes: Vec::new(),
                 });

@@ -250,6 +250,7 @@ impl Voice {
             rhythm_known: true,
             arpeggiated: child(node, "Arpeggio").is_some(),
             voice_order: Some(self.index as u32 + 1),
+            sequence_order: None,
             visible: Some(optional_text(node, "visible").as_deref() != Some("0")),
             notes,
         };

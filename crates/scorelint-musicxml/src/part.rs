@@ -574,6 +574,7 @@ fn note(
         rhythm_known,
         arpeggiated,
         voice_order: None,
+        sequence_order: None,
         visible: Some(node.attribute("print-object") != Some("no")),
         notes,
     };
