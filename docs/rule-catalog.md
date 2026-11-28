@@ -2,201 +2,248 @@
 
 Candidate rules, collected before the query layer is designed, so that the
 layer is shaped by what rules need rather than by what readers happen to
-produce. Each rule lists the musical facts it depends on. The fact codes are
-defined in [Facts](#facts) and tallied at the end.
+produce. This is a discussion catalog, not a commitment to implement every
+candidate. Each rule lists the musical facts it may need.
 
-Status: **built** (exists in `scorelint-core/src/rules`), or a priority for
-new rules: **P1** (high value, facts mostly available), **P2** (high value,
-needs new facts), **P3** (useful, heuristic or niche).
+**Prototype** means some related behavior exists, not that the proposed rule or
+its configuration is complete. Priorities are **P1** (valuable and relatively
+well-defined), **P2** (needs more context or data), and **P3** (exploratory).
+Deferred items do not impose requirements on the initial model.
 
-Fix: **auto** (one unambiguous edit), **suggest** (an edit the user picks
-from), **none** (report only).
+Rule behavior should be configurable as allowed, warning, or error where a
+house style or ensemble convention changes the answer. Ensemble presets can
+provide defaults, but users must be able to override them. Adapter-specific
+instrument IDs should map to a shared taxonomy when possible, not force source
+formats to use MusicXML IDs. Unknown or intentionally generic instruments,
+patches, reductions, and choir parts must remain representable.
+
+**Mode** distinguishes a policy check from an advisory suggestion or an
+optional analysis; severity is a separate setting. A policy check is
+deterministic given its inputs, but the policy itself is not a universal musical
+law. Playability analyses need explicit assumptions and must not present a
+performer-dependent judgment as a definite error.
+
+The prototype emits findings and some semantic suggestions; it has no source
+writer. Automatic fixes are not promised by the mode or priority. A future fix
+must preserve the intended music and be safe for the source format.
+
+## What makes a useful rule?
+
+Each proposed rule should name:
+
+1. The **observable pattern** and the score locations that demonstrate it.
+2. Its applicable convention or explicit assumptions, including ordinary
+   counterexamples and intentional exceptions.
+3. The facts it requires and what happens when an adapter cannot supply them.
+   Missing or inferred information must not be treated as certain absence.
+4. At least one finding example and one non-finding example, before the rule is
+   promoted to an implementation commitment.
+
+A pattern can be observable without being wrong. For example, a beam may cross
+a beat boundary intentionally, and an augmented second may be harmonically
+appropriate. Prefer an advisory or opt-in policy where intent cannot be known.
+
+## Observable pattern families
+
+These are examples that shape the data requirements, not a proposed query API.
+
+| Pattern | Observable evidence | Example candidates |
+| --- | --- | --- |
+| Element and context | An authored element and the instrument, clef, key, or style in effect at its position | Clef convention; transposed key |
+| Ordered passage | Neighboring written notes or events in the same voice, including across barlines | Chromatic direction; melodic spelling; clef choice |
+| Event or span and boundary | Note, rest, or beam start and end against an explicit metric grouping | Strong-beat and beam grouping |
+| Linked endpoints | Explicitly related notes or spanners, with the positions of their starts and ends | Tie pitch; slur ending on a tied note |
+| Simultaneity | Notes or events overlapping in time, potentially across voices or staves | Optional string and keyboard analyses |
+
+These families can support new rules without assuming they are all needed in
+the first version. In particular, simultaneity does not establish that parts
+play the same musical material, which player or hand plays a note, or whether a
+chord should be divided.
 
 ## Instrument setup
 
-| Rule | Checks | Facts | Fix | Status |
+| Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `instrument/transposition` | Part transposition matches the instrument's standard (Bb clarinet, F horn, piccolo octave) | INST, TRANS | auto | built |
-| `instrument/transposed-key` | Displayed key on transposing staves equals concert key transposed | INST, TRANS, KEY | auto | built |
-| `instrument/identity` | Part has a specific instrument, not a generic template (`strings.group`, "Instrument 1") | INST, NAME | suggest | P1 |
-| `instrument/name-numbering` | Doubled parts are numbered consistently (Fl. 1, Fl. 2), names match instruments | INST, NAME | suggest | P3 |
-| `instrument/change-setup` | After an instrument change, clef, transposition and range follow the new instrument | INSTCHG, CLEF, TRANS | auto | P2 |
-| `instrument/change-time` | Enough time to switch instruments (flute to piccolo, clarinet in Bb to A, mute on/off) | INSTCHG, TECH, TEMPO | none | P2 |
-| `instrument/staff-count` | Harp, piano, celesta, organ use grand staves; single-line instruments use one | INST, STAVES | none | P3 |
-| `instrument/score-order` | Standard orchestral order: woodwinds, brass, percussion, keyboards, harp, voices, strings | INST, ORDER | suggest | P3 |
+| `instrument/transposition` | Compare the declared instrument and transposition against a chosen writing convention; recognize A and Bb clarinets as distinct and allow historical or ensemble overrides | INST, TRANS | check | prototype; presets pending |
+| `instrument/transposed-key` | Compare the displayed and concert keys for a known transposition and pitch view; allow disabling for polytonal works | INST, TRANS, KEY | check | prototype; view and exceptions need work |
+| `instrument/part-labeling` | Defer until a testable convention accounts for doubled parts and multi-instrument books such as Reed 1 | INST, NAME, PLAYER | deferred | deferred |
+| `instrument/change-consistency` | Compare clef and transposition with the configured convention for an explicitly associated instrument change, including changes represented across staves | INSTCHG, CLEF, TRANS | suggestion | P2 |
+| `instrument/score-order` | Compare the visible part order with a chosen ensemble preset, such as orchestral or band order | INST, ORDER | suggestion | P3 |
+
+Mapping an instrument identity is a data capability, not a finding by itself.
+Unmapped instruments, reductions, choir parts, and patch names can be intentional.
 
 ## Range and register
 
-| Rule | Checks | Facts | Fix | Status |
+| Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `orchestral/range` | Sounding pitch within the instrument's absolute range | INST, PITCH | none | built |
-| `range/tessitura` | Time spent at range extremes (sustained high trumpet, low oboe) | INST, PITCH, DUR, TEMPO | none | P2 |
-| `range/dynamic-register` | Dynamics impossible in a register: pp at the bottom of oboe or bassoon, pp at the top of trumpet, ff low flute | INST, PITCH, DYN | none | P2 |
-| `range/brass-endurance` | Brass playing without rest for too long, especially high | INST, PITCH, DUR, TEMPO | none | P3 |
-| `range/ottava-usage` | Ledger lines beyond about 4 where an ottava or clef change is standard; ottavas on instruments that never use them | INST, PITCH, CLEF, OTTAVA | suggest | P2 |
+| `orchestral/range` | Report a sounding pitch outside an explicitly selected range when instrument and transposition are known; a configured threshold is not proof of physical impossibility | INST, PITCH | check | prototype uses approximate defaults |
 
 ## Clefs
 
-| Rule | Checks | Facts | Fix | Status |
+| Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `orchestral/clef` | Allowed clefs per instrument (no bass clef for viola, no alto for cello, treble not tenor for bass) | INST, CLEF | auto | built |
-| `clef/churn` | Clef changes for only a few notes, or alternating clefs, where ledger lines would read better | CLEF, PITCH, DUR | suggest | P1 |
-| `clef/ledger-excess` | Passages sitting far outside the staff in the current clef | CLEF, PITCH | suggest | P1 |
-| `clef/change-position` | Clef changes placed after the barline instead of before the downbeat, or mid-beam | CLEF, BEAM | auto | P3 |
+| `orchestral/clef` | Compare clefs and, when available, ottava usage with instrument and ensemble conventions; distinguish octave clefs from 8va or 8vb spans | INST, CLEF; OTTAVA for spans | check | clefs prototyped; ottavas and per-clef severity pending |
+| `clef/choice` | Suggest a clef or ottava change, or a return to the usual clef, based on a passage's register and ledger-line burden | INST, CLEF, OTTAVA, PITCH, DUR | suggestion | P2 |
+| `clef/change-position` | Suggest placing a clef before a barline when only rests or empty space occur between the barline and the first affected note; otherwise place it immediately before that note | CLEF, DUR, VOICE | suggestion | P2 |
 
 ## Strings
 
-| Rule | Checks | Facts | Fix | Status |
+| Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `orchestral/string-stops` | Double and triple stops playable on adjacent strings within a hand span | INST, PITCH | none | built |
-| `strings/divisi` | Chords in a section part without div. or a stop-playable voicing | INST, SECTION, PITCH, TECH | suggest | P2 |
-| `strings/harmonics` | Natural harmonics on real nodes; artificial harmonics with a fourth (or fifth/third) stretch | INST, PITCH, TECH | suggest | P2 |
-| `strings/pizz-arco` | Pizz/arco state is clear, and switching has time | TECH, TEMPO | auto | P2 |
-| `strings/bow-length` | Slurred passage too long for one bow at the dynamic and tempo | SLUR, DUR, DYN, TEMPO | none | P3 |
-| `strings/open-string-technique` | Techniques that need an open string (open-string drones, some pizz chords) used on notes below the open string | INST, PITCH, TECH | none | P3 |
+| `strings/playability` | Explore stops, harmonics, and open strings under explicit tuning and technique assumptions; do not require divisi or assume a player's division choices | INST, PITCH, TECH, TUNING | optional analysis | stop-check prototype; wider analysis deferred |
 
 ## Woodwinds and brass
 
-| Rule | Checks | Facts | Fix | Status |
+| Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `orchestral/trombone-glissando` | Glissandi within one slide position range (no more than a tritone on one partial) | INST, GLISS | none | built |
-| `winds/breath` | Phrases without a rest longer than a breath at the tempo | INST, DUR, TEMPO, SLUR | none | P2 |
-| `winds/mute-time` | Mute on/off with enough rest | TECH, TEMPO | none | P2 |
-| `winds/trill-viability` | Known hard or impossible trills (clarinet throat break, low flute) | INST, PITCH, ORN | none | P3 |
-| `brass/horn-stopped` | Stopped horn notation consistent (+ and o), not in extreme low range | INST, PITCH, TECH | none | P3 |
-| `brass/lip-trill` | Brass trills only between adjacent harmonics in the right register | INST, PITCH, ORN | none | P3 |
+| `orchestral/trombone-glissando` | Explore slide paths using a configured trombone, including F and bass triggers; report uncertainty when configuration is unknown | INST, GLISS, CONFIG | optional analysis | prototype supports tenor and optional F attachment only |
+
+Making these analyses optional is a proposal. Today the prototype's
+`orchestral/string-stops` and `orchestral/trombone-glissando` rules both run at
+the `info` level by default; this catalog does not change their behavior.
 
 ## Harp, keyboards and percussion
 
-| Rule | Checks | Facts | Fix | Status |
+| Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `harp/glissando-style` | Harp glissando playback style is pedal-based, not chromatic or portamento | INST, GLISS | auto | P1 |
-| `harp/pedal-feasibility` | Concurrent notes do not need two settings of one pedal (B and Bb together); pedal changes per beat stay realistic | INST, PITCH, SPELL, TEMPO | suggest | P2 |
-| `harp/pedal-diagram` | Pedal setting shown at the start and when it changes | INST, PEDAL | suggest | P3 |
-| `keyboard/hand-span` | Chords per hand within about a tenth | INST, PITCH, STAVES | none | P1 |
-| `timpani/drums` | Distinct concurrent pitches no more than the drum count; retuning has time; pitches in each drum's range | INST, PITCH, TEMPO | none | P2 |
-| `percussion/notehead-map` | Unpitched instruments use consistent staff positions and noteheads | INST, PERC | none | P3 |
+| `harp/pedal-feasibility` | Explore pedal feasibility only with explicit assumptions; pedal diagrams are source-specific and their absence is not an error | INST, PITCH, SPELL, PEDAL | optional analysis | deferred |
+| `keyboard/hand-span` | Explore hand span across staves only when hand assignments and a reach are known; a staff is not necessarily a hand | INST, PITCH, STAVES, HAND | optional analysis | deferred |
+| `timpani/drums` | Explore feasibility against an explicitly configured drum inventory and tuning assumptions | INST, PITCH, TEMPO, CONFIG | optional analysis | deferred |
+| `percussion/notehead-map` | Defer portable linting until source-specific percussion maps and notehead conventions can be normalized reliably | INST, PERC | deferred | deferred |
 
 ## Spelling
 
-| Rule | Checks | Facts | Fix | Status |
+| Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `spelling/chromatic-direction` | Sharps ascending, flats descending in chromatic lines | SPELL, KEY | auto | built |
-| `spelling/accidental-churn` | Fewest respellings (E# rather than alternating F and F#) | SPELL, KEY | auto | built |
-| `spelling/augmented-second` | Augmented seconds that should be minor thirds | SPELL | auto | built |
-| `spelling/redundant-accidental` | Accidentals that repeat the key or the bar's state without a courtesy reason | SPELL, KEY, ACC | auto | P1 |
-| `spelling/missing-courtesy` | Courtesy accidentals after a bar line, a tie, or an alteration in another octave | SPELL, KEY, ACC, TIE | auto | P1 |
-| `spelling/double-accidental` | Double sharps and flats where a simple spelling has the same function | SPELL, KEY | suggest | P1 |
-| `spelling/unison-consistency` | Parts doubling a line at the unison or octave spell it the same way (after transposition) | SPELL, TRANS, XPART | auto | P1 |
-| `spelling/transposed-key-extreme` | Transposed part keys beyond 6 sharps or flats where an enharmonic key is standard (Bb clarinet in C# major) | KEY, TRANS | suggest | P2 |
-| `spelling/harmonic-function` | Spelling matches the harmony (leading tone sharpened, not flattened submediant) | SPELL, KEY, XPART | suggest | P3 |
+| `spelling/horizontal-contour` | Suggest pitch-preserving spellings using melodic interval, chromatic direction, key, and accidental repetition; do not assume augmented intervals are always wrong | SPELL, KEY, VOICE | suggestion | three local prototypes; broader analysis pending |
+| `spelling/redundant-accidental` | Suggest reviewing an explicit accidental that repeats known accidental state, without removing intentional courtesy marks | SPELL, KEY, ACC | suggestion | P2 |
+| `spelling/missing-courtesy` | Suggest a courtesy accidental only under a selected house style | SPELL, KEY, ACC, TIE | suggestion | P2 |
+| `spelling/double-accidental` | Suggest an alternative only with sufficient context; a double accidental may be harmonically intentional | SPELL, KEY | suggestion | P3 |
+| `spelling/unison-consistency` | Compare spellings only after a reliable way to identify genuinely doubled material is defined | SPELL, TRANS, XPART | deferred | deferred |
+| `spelling/transposed-key-extreme` | Suggest a conventional enharmonic transposed key only when the selected ensemble profile supports it; allow historical and polytonal exceptions | KEY, TRANS | suggestion | P2 |
+| `spelling/harmonic-function` | Harmony-aware spelling such as leading-tone function | SPELL, KEY, HARMONY, XPART | deferred | substantial analysis |
+
+The existing spelling prototypes are `spelling/chromatic-direction`,
+`spelling/accidental-churn`, and `spelling/augmented-second`. A broader
+horizontal rule should cover more than augmented seconds without assuming
+harmonic function. For example, F-sharp to F-natural might be clearer as
+F-sharp to E-sharp in context, but that is a suggestion, not a universal rule.
 
 ## Rhythm and notation
 
-| Rule | Checks | Facts | Fix | Status |
+| Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `rhythm/strong-boundary` | Notes cross the middle of the bar in 4/4 and similar | METER, DUR | auto | built |
-| `rhythm/beam-boundary` | Beams follow the meter's beat groups | METER, BEAM | auto | built |
-| `rhythm/rest-grouping` | Rests show beat structure (no half rest on beat 2 of 4/4, no dotted rests in simple meter mid-beat) | METER, DUR | auto | P1 |
-| `rhythm/compound-grouping` | Compound meters show the dotted beat (6/8 as 3+3, not 2+2+2) | METER, DUR, BEAM | auto | P1 |
-| `rhythm/voice-fill` | Each voice fills the bar exactly, or uses hidden or omitted rests deliberately | METER, DUR, VOICE | suggest | P1 |
-| `rhythm/full-measure-rest` | Whole bar rests use the full-measure form, not a rest with the meter's duration | METER, DUR | auto | P1 |
-| `rhythm/tie-pitch` | Tied notes have the same pitch; ties are not used where a slur is meant | TIE, PITCH | suggest | P1 |
-| `rhythm/tuplet-sanity` | Tuplet ratios and contents add up; tuplets do not cross the beat or bar unnecessarily | TUPLET, METER | none | P2 |
-| `rhythm/meter-grouping` | Additive meters (7/8 as 2+2+3) are beamed by the declared group | METER, BEAM | auto | P2 |
+| `rhythm/strong-boundary` | A written note or rest crosses a configured strong beat; syncopation or other grouping may be intentional | METER, DUR | suggestion | prototype |
+| `rhythm/beam-boundary` | An explicit beam crosses a configured beat group; intentional beam overrides are allowed | METER, BEAM | suggestion | prototype |
+| `rhythm/rest-grouping` | A notated rest obscures beat structure under the selected grouping convention | METER, DUR | suggestion | P1 |
+| `rhythm/compound-grouping` | Written durations or beams conflict with a selected grouping, such as 3+3 in 6/8 | METER, DUR, BEAM | suggestion | P1 |
+| `rhythm/voice-fill` | Check measure completeness only where the source and measure explicitly require a fully represented voice; allow pickups, implicit rests, and other valid omissions | METER, DUR, VOICE | check | P2 |
+| `rhythm/full-measure-rest` | Suggest a whole-bar rest form where the selected notation convention requires one | METER, DUR | suggestion | P2 |
+| `rhythm/tie-pitch` | Compare notes at explicitly linked tie endpoints under the source's tie semantics; do not infer that a slur was intended | TIE, PITCH, SPELL | check | P1 |
+| `rhythm/tuplet-sanity` | Check a represented tuplet's ratio and contents only when its span and written values are available | TUPLET, DUR | check | P2 |
+| `rhythm/meter-grouping` | Compare beams in an additive meter with the declared or configured grouping, such as 2+2+3 in 7/8 | METER, BEAM | suggestion | P2 |
 
 ## Articulation, dynamics and spanners
 
-| Rule | Checks | Facts | Fix | Status |
+| Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
-| `dynamics/entry` | Every entry after a long rest, and every part's first note, has a dynamic | DYN, DUR, TEMPO | suggest | P1 |
-| `dynamics/hairpin-target` | Hairpins end in a dynamic, or the next dynamic matches their direction | DYN | suggest | P2 |
-| `dynamics/ensemble-consistency` | Parts playing the same material together have matching dynamics | DYN, XPART | suggest | P2 |
-| `articulation/conflict` | Contradictory articulations (staccato with fermata, accent on a tie continuation) | ART, TIE | auto | P2 |
-| `slur/sanity` | Slurs over a single note, over rests, or connecting the same pitch (likely a tie) | SLUR, PITCH, TIE | suggest | P2 |
-| `technique/state-clear` | Techniques that persist (con sord., pizz., sul pont., 8va) are cancelled or restated after section breaks | TECH | suggest | P3 |
+| `dynamics/entry` | Defer until a useful, low-noise definition of an entry needing a dynamic exists | DYN, DUR | deferred | deferred |
+| `dynamics/hairpin-direction` | Consider a suggestion only with comparable explicit start and end dynamics; a hairpin need not have an explicit target | DYN | suggestion | P3 |
+| `articulation/notation` | Defer until a specific observable conflict is defined; staccato marks and augmentation dots are different and may coexist | ART, TIE | deferred | deferred |
+| `slur/tie-interaction` | Compare an explicit slur endpoint with the end of a linked tie chain under a chosen house style; allow older editions and other exceptions | SLUR, TIE | check | P2 |
+| `technique/state-consistency` | Defer until specific contradictory marks are defined; no cancellation is required at a section boundary or the end of a movement | TECH | deferred | deferred |
 
-## Playback coherence
-
-These matter for scores whose audio is the deliverable (mockups, rehearsal
-tracks). They need native readers because MusicXML exports drop the data.
-
-| Rule | Checks | Facts | Fix | Status |
-| --- | --- | --- | --- | --- |
-| `playback/glissando-style` | Glissando playback style suits the instrument (portamento for trombone and strings, pedal or diatonic for harp) | INST, GLISS | auto | P1 |
-| `playback/notation-mismatch` | Playback overrides that contradict the notation (velocity overrides against a printed dynamic) | DYN, PLAY | suggest | P3 |
+Playback settings are out of scope for portable notation linting because
+software playback semantics vary. A source-specific playback analyzer could
+be a separate tool, but should not be mixed with notation checks.
 
 ## Facts
 
+This is an inventory of possible facts, not a requirement to add all of them
+to the initial model. Availability describes the local prototype's model, not
+uniform support across adapters. Deferred analyses do not determine the first
+query layer.
+
 | Code | Fact | Available today |
 | --- | --- | --- |
-| PITCH | Written and sounding pitch per note | yes |
-| DUR | Start and duration per event | yes |
-| METER | Meter, including beat groups | yes |
-| KEY | Displayed and concert key per staff | yes (MuseScore, partial elsewhere) |
-| CLEF | Clef per staff over time | yes |
-| INST | Instrument identity | yes (generic templates lose it) |
-| TRANS | Part transposition | yes |
-| SPELL | Step, alter, octave per note | yes |
+| PITCH | Written and sounding pitch per note, plus displayed register where relevant | partial; source-dependent |
+| DUR | Exact event timing and separately its written note or rest value, dots, and measure-rest form | partial; written values are not fully represented |
+| METER | Meter and declared or configured beat groups | partial; groups can be unknown |
+| KEY | Displayed and concert key per staff | partial; MuseScore records both |
+| CLEF | Clef per staff over time, including octave clefs | partial; octave clefs need representation |
+| INST | Source-native instrument mapped to a shared taxonomy when possible | partial; source-specific IDs and user overrides needed |
+| TRANS | Transposition and pitch view in effect over time | partial; part-level transposition only |
+| SPELL | Written step, alteration, and octave per note | partial; can be unavailable |
 | BEAM | Beam groups | partial (missing for MuseScore) |
-| VOICE | Voice membership | yes |
-| GLISS | Glissando endpoints, line type, playback style, harp flag | endpoints only |
+| VOICE | Voice and staff membership | partial; source-dependent |
+| GLISS | Notated glissando endpoints and line appearance | endpoints only; playback settings out of scope |
 | TIE | Tie start and target | flag only, no target |
 | TUPLET | Tuplet ratio and span | flag only |
 | NAME | Part and instrument names | partial |
 | STAVES | Staves per part | partial |
-| TEMPO | Tempo map, to convert beats to seconds | no |
+| TEMPO | Tempo map for deferred time-based analyses | no |
 | DYN | Dynamics and hairpins | no |
-| TECH | Persistent technique state: arco/pizz, mutes, harmonics, stopped, sul pont. | no |
+| TECH | Persistent technique state: arco/pizz, brass mutes, harmonics, stopped, sul pont. | no |
 | INSTCHG | Instrument changes over time | no |
 | SLUR | Slurs | no |
 | ART | Articulations | no |
 | ORN | Ornaments, trills | no |
 | ACC | Displayed accidentals, including courtesy and editorial | no |
 | OTTAVA | Ottava spans, separate from pitch | no |
-| SECTION | Solo or section (from instrument or name) | no |
-| XPART | Vertical slices across parts at a time | no (query layer) |
-| PEDAL | Harp pedal diagrams | no |
+| SECTION | Solo or section, when explicitly known | no |
+| XPART | Relationships across parts, not proof of shared material | no dedicated query |
+| PEDAL | Harp pedal state, where represented by a source format | no |
 | PERC | Percussion map and noteheads | no |
-| ORDER | Score order of parts | implicit |
-| PLAY | Playback overrides | no |
+| ORDER | Visible score order of parts | part order exists; layout can differ |
+| PLAYER | Player/book relationship, including multi-instrument books | no |
+| CONFIG | Instrument configuration such as trombone triggers or timpani inventory | partial; tenor F attachment can be configured |
+| TUNING | String instrument tuning and technique assumptions | partial; open strings can be configured |
+| HAND | Configurable hand-span assumptions across staves | no |
+| PHRASE | Musical phrases distinct from slurs and bowing | no |
+| HARMONY | Harmonic function and chord context | no |
 
-### Fact tally
+## Examples that define the boundary
 
-Rules needing each missing fact (P1 and P2 only):
-
-| Fact | P1 | P2 | Comment |
-| --- | --- | --- | --- |
-| TEMPO | 1 | 7 | Unlocks every time-based check: changes, breath, retuning, pedals |
-| XPART | 1 | 1 | A query-layer capability, not a reader fact |
-| DYN | 1 | 3 | Plus hairpins |
-| TECH | 0 | 5 | State over time, same shape as clef and key |
-| ACC | 2 | 0 | Spelling fixes need it to edit displayed accidentals |
-| INSTCHG | 0 | 2 | Also fixes the Hyrule piccolo pitch error |
-| GLISS (style) | 2 | 0 | MuseScore native only |
-| TIE target | 2 | 2 | Spanners with start and end anchors |
-| SLUR | 0 | 2 | Same spanner shape as ties |
-| OTTAVA | 0 | 1 | Needed anyway for correct displayed pitch |
+| Observable pattern | Applicable interpretation | Non-finding or incomplete case |
+| --- | --- | --- |
+| A double bass part uses tenor clef | Warn if the selected house style prefers treble over tenor | The style allows tenor, or instrument identity is unknown |
+| An explicit beam crosses the second dotted-quarter beat in 6/8 | Suggest a break under a 3+3 grouping convention | A different grouping or an intentional override applies, or beams were not extracted |
+| A slur ends at the first note of a tied chain | Apply the selected style for slurs ending at the tie's end | An older-edition style permits it, or slur or tie endpoints are unavailable |
+| A melodic interval has an unusual written spelling | Suggest a pitch-preserving alternative when the available context supports it | The spelling is intentional, or harmonic context cannot be determined |
+| A trombone glissando has known endpoints | An optional analyzer can evaluate configured slide paths | Trigger configuration or playing technique is unknown; do not report impossibility |
 
 ## What this means for the query layer
 
-1. **State over time is the main shape.** Clef, key, instrument, technique,
-   mute, pedal setting, ottava and dynamic are all "value in effect at this
-   position on this staff". One generic timeline query serves them all.
-2. **Time in seconds.** A tempo map that converts score position to seconds
-   is needed by eight P1/P2 rules and is cheap to provide.
-3. **Vertical slices.** Cross-part queries ("what sounds at this moment, in
-   which parts") serve unison spelling, ensemble dynamics, timpani, harp
-   pedals and divisi.
-4. **Spanners as first-class.** Slurs, ties, hairpins, glissandi, ottavas and
-   tuplets need start and end anchors with source locations, both for rules and
-   for fixes.
-5. **Displayed accidentals.** Spelling fixes must change what is printed, so
-   the model needs the displayed accidental, not just the alteration.
+The initial requirements are the smallest common capabilities exercised by
+selected rule examples, not a fixed schema or a generic timeline framework:
 
-Suggested first batch, using facts that already exist or are cheap to add:
-`harp/glissando-style`, `playback/glissando-style`, `instrument/identity`,
-`rhythm/rest-grouping`, `rhythm/full-measure-rest`, `rhythm/voice-fill`,
-`rhythm/tie-pitch`, `keyboard/hand-span`, `clef/churn`, and
-`spelling/unison-consistency` (the first vertical-slice query). Then add TEMPO
-and DYN together for `dynamics/entry` and the time-based checks.
+1. **Navigate score material:** ordered notes, rests, chords, voices, staves,
+   measures, and exact positions, including passages across barlines. Keep
+   written rhythmic notation separate from elapsed score duration.
+2. **Read context at a position:** available instrument, clef, key, meter,
+   transposition, and chosen house style. Preserve source-native identities,
+   user overrides, and whether a fact is explicit, inferred, or unavailable.
+3. **Follow explicit links and boundaries:** ties, slurs, beams, ottavas, and
+   tuplets as needed, with their endpoints and source locations. Do not invent
+   missing relationships or confuse an unsupported feature with an absent one.
+4. **Report evidence and coverage:** findings identify the relevant locations,
+   observed values, and assumptions; unavailable facts result in partial or
+   not-checked coverage rather than a clean bill of health. Severity and
+   optional suggestions are separate from detection.
+5. **Keep source edits separate:** source references are tied to a revision;
+   native writers, when available, decide whether a proposed edit can safely
+   be applied. An enharmonic suggestion must preserve sounding pitch.
+
+The prototype already has per-rule and per-part levels, findings with related
+locations and assumptions, and coverage statuses. Ensemble presets, per-clef
+severity, reliable source-specific availability, complete spans, and source
+writers are not yet established.
+
+## Next step
+
+Choose a small first batch spanning clef policy, rhythmic grouping, melodic
+spelling, and slur/tie relationships. Specify a finding, an intentional
+exception, and an unavailable-data case for each. Compare the facts those cases
+actually need across the readers before designing the query layer. Defer
+subjective playability, broader performance judgments, and playback lint.
