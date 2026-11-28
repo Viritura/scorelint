@@ -53,9 +53,9 @@ rules currently need.
 
 | Score | Events | Notable losses in the MusicXML export |
 | --- | --- | --- |
-| Orchestral demo | 100% | Glissando written as `<slide>`, which a `<glissando>`-only reader misses |
-| Hyrule | 98% | String sections exported as `strings.group`; part names double escaped |
-| Touhou | 100% | Clarinet key written as concert `-5` beside transposed pitches |
+| Orchestral demo | 100% | Default straight glissando exported as `<slide line-type="solid">`, which a `<glissando>`-only reader misses |
+| Hyrule | 98% | String section instruments mapped to `strings.group` by MuseScore's instrument template; part names double escaped |
+| Touhou | 100% | Clarinet, sax, horn and trumpet staves show concert keys beside written pitches, exactly as MuseScore displays the score |
 | Xenoblade | n/a | MuseScore's command line cannot open the file (exit 1320, every format); the native reader parses it in 0.2 s |
 | Dorico probes | about 100% | 6/8 durations doubled in one probe; empty bar becomes an explicit rest |
 
@@ -65,13 +65,27 @@ Spike results (finding counts; native and MNX agree exactly everywhere):
 | --- | --- | --- | --- | --- |
 | Orchestral demo | R3 | 1 | 1 | **0** (missed `<slide>`) |
 | Orchestral demo | R5 | 11 | 11 | **13** |
-| Touhou | R5 | 3331 | 3331 | **5032** (1701 false findings) |
+| Touhou | R5 | 3331 | 3331 | **5032** (see below) |
 | Hyrule, Touhou, Dorico | R1, R2, R4 | equal | equal | equal |
 
-The Touhou false findings come from the export's per-part key, not from
-the rule. The MNX path is immune only structurally: MNX stores one concert key
-and derives written keys from the part transposition, so the inconsistent
-per-part key is discarded on import.
+**Correction.** An earlier version of this report called the 1,701 extra
+Touhou findings false. They are not. Touhou's `KeySig` elements on transposing
+staves store only `<concertKey>`, with no `<actualKey>`. MuseScore displays
+`actualKey` when present and otherwise the concert key untransposed
+(`TRead` maps `concertKey` to `Key::setConcertKey`, which sets the displayed key
+too), so the printed clarinet, horn, sax and trumpet parts really do show
+concert keys with written naturals. The MusicXML export was faithful. The
+native reader and the MNX path were wrong: both derived written keys from the
+part transposition and so hid a genuine score setup error. Hyrule, saved
+normally, stores both keys and is unaffected.
+
+The native reader now records the displayed key and the concert key
+separately, and the new `instrument/transposed-key` rule reports the 64 Touhou
+key signatures concerned (`feat/instrument-setup`). MNX cannot express this
+error at all, because it stores one concert key per measure. The two other
+MusicXML differences are exporter conventions, not user errors: MuseScore
+writes a straight glissando as `<slide>`, and its instrument template maps
+section strings to `strings.group`.
 
 Other defects found on the way:
 
@@ -120,10 +134,14 @@ cost paid once per format, not per rule.
 
 1. **Native readers are required regardless of representation.** Fixes need
    stable source anchors, and no export carries them. Exports also lose or
-   distort facts (instrument identity, glissandi, keys) and depend on the
-   application opening the file headlessly.
-2. **Raw MusicXML is not a safe rule input on its own.** It produced both
-   missed and false findings on ordinary scores. It remains useful as a
+   generalize facts (instrument identity, separate concert and displayed keys)
+   and depend on the application opening the file headlessly. Native readers
+   must report what the application displays, not what a correct score would
+   show, or they hide the setup errors a linter should catch.
+2. **Raw MusicXML is not a safe rule input on its own.** A reader must handle
+   exporter conventions (`<slide>`, `strings.group`) to avoid missed or wrong
+   findings. On Touhou, though, it was more faithful than the native and MNX
+   paths, which hid a real key setup error. It remains useful as a
    read-only fallback for applications without a native reader, with findings
    marked as not fixable.
 3. **MNX and the custom model carried the same facts in the spike.** The
