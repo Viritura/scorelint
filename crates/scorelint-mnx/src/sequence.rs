@@ -154,7 +154,11 @@ fn note(
                     target_id: target.to_owned(),
                 });
             } else if tie.get("lv").and_then(Value::as_bool) != Some(true) {
-                return Err(invalid(&tie_path, "tie requires a target or lv: true"));
+                pending.limit(
+                    Fact::TieEndpoints,
+                    "A tie without a target or lv is read as tied to an unknown note",
+                    location.clone(),
+                );
             }
         }
     }

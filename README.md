@@ -31,9 +31,16 @@ prohibitions.
 
 Install the CLI locally with `cargo install --path crates/scorelint-cli --locked`.
 Pass one or more `.mnx`, `.musicxml`, uncompressed `.xml`, compressed `.mxl`,
-`.mscx`, `.mscz`, or `.dorico` files to `scorelint`. No file is modified. An
-`.mxl` is read through its `META-INF/container.xml`, which names the score.
+`.mscx`, `.mscz`, or `.dorico` files to `scorelint`, or directories, which are
+searched recursively. Hidden entries are skipped, and a plain `.xml` file is
+included only when it has a MusicXML root. No file is modified. An `.mxl` is
+read through its `META-INF/container.xml`, which names the score.
 Score-timewise MusicXML is not supported.
+
+The exit status is 0 when no finding is an error, 1 when one is (or, with
+`--strict`, when a check is incomplete), and 2 when a score or configuration
+cannot be read. A score that cannot be read is reported on standard error, and
+the other scores are still analyzed.
 
 ### MuseScore files
 

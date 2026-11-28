@@ -1,4 +1,5 @@
 mod configuration;
+mod discovery;
 mod external_rules;
 mod output;
 
@@ -24,7 +25,8 @@ enum Format {
     about = "Analyze musical content in MNX, MusicXML, MuseScore 4.4+, and Dorico scores"
 )]
 struct Args {
-    /// Scores to analyze (.mnx, .musicxml, .xml, .mxl, .mscz, .mscx, or .dorico).
+    /// Scores or directories to analyze (.mnx, .musicxml, .xml, .mxl, .mscz,
+    /// .mscx, or .dorico). Directories are searched recursively.
     #[arg(required = true, value_name = "SCORE")]
     scores: Vec<PathBuf>,
     /// Select a project configuration instead of searching parent directories.
@@ -121,59 +123,78 @@ fn parse(path: &std::path::Path, source: &[u8]) -> Result<Score, String> {
     }
 }
 
-fn run(args: Args) -> Result<bool, String> {
-    let mut files = Vec::new();
-    let mut failed = false;
-    for path in &args.scores {
-        let source =
-            fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        let score = parse(path, &source).map_err(|error| format!("{}: {error}", path.display()))?;
-        if args.dump_model {
-            println!(
-                "{}",
-                serde_json::to_string(&score).map_err(|error| error.to_string())?
-            );
-            continue;
-        }
-        let config = configuration::load(path, args.config.as_deref(), !args.no_sidecar)?;
-        let mut report =
-            analyze(&score, &config).map_err(|error| format!("{}: {error}", path.display()))?;
-        if args.allow_plugins {
-            external_rules::run(&score, &config, &mut report)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-        } else {
-            scorelint_core::plugin::mark_unavailable(
-                &score,
-                &config,
-                &mut report,
-                "External rules require explicit --allow-plugins trust",
-            );
-        }
-        scorelint_core::rules::apply_ignores(&score, &config, &mut report);
-        if let Some(floor) = args.min_confidence.map(Confidence::from) {
-            let before = report.findings.len();
-            report
-                .findings
-                .retain(|finding| finding.confidence.is_none_or(|level| level >= floor));
-            report.below_min_confidence += before - report.findings.len();
-        }
-        failed |= report
-            .findings
-            .iter()
-            .any(|finding| finding.severity == Severity::Error)
-            || (args.strict
-                && (!report.unmatched_ignores.is_empty()
-                    || report.coverage.iter().any(|entry| {
-                        matches!(
-                            entry.status,
-                            CoverageStatus::Partial | CoverageStatus::NotChecked
-                        )
-                    })));
-        files.push(FileReport {
-            path: path.to_string_lossy().into_owned(),
-            report,
-        });
+/// Analyze one score, or print its model when `--dump-model` is set.
+fn lint(path: &std::path::Path, args: &Args) -> Result<Option<FileReport>, String> {
+    let source = fs::read(path).map_err(|error| format!("cannot read: {error}"))?;
+    let score = parse(path, &source)?;
+    if args.dump_model {
+        println!(
+            "{}",
+            serde_json::to_string(&score).map_err(|error| error.to_string())?
+        );
+        return Ok(None);
     }
+    let config = configuration::load(path, args.config.as_deref(), !args.no_sidecar)?;
+    let mut report = analyze(&score, &config).map_err(|error| error.to_string())?;
+    if args.allow_plugins {
+        external_rules::run(&score, &config, &mut report)?;
+    } else {
+        scorelint_core::plugin::mark_unavailable(
+            &score,
+            &config,
+            &mut report,
+            "External rules require explicit --allow-plugins trust",
+        );
+    }
+    scorelint_core::rules::apply_ignores(&score, &config, &mut report);
+    if let Some(floor) = args.min_confidence.map(Confidence::from) {
+        let before = report.findings.len();
+        report
+            .findings
+            .retain(|finding| finding.confidence.is_none_or(|level| level >= floor));
+        report.below_min_confidence += before - report.findings.len();
+    }
+    Ok(Some(FileReport {
+        path: path.to_string_lossy().into_owned(),
+        report,
+    }))
+}
+
+fn fails(report: &Report, strict: bool) -> bool {
+    report
+        .findings
+        .iter()
+        .any(|finding| finding.severity == Severity::Error)
+        || (strict
+            && (!report.unmatched_ignores.is_empty()
+                || report.coverage.iter().any(|entry| {
+                    matches!(
+                        entry.status,
+                        CoverageStatus::Partial | CoverageStatus::NotChecked
+                    )
+                })))
+}
+
+/// A score that cannot be read or analyzed is reported, and the remaining
+/// scores are still analyzed; the run then exits with status 2.
+fn run(args: Args) -> Result<ExitCode, String> {
+    let paths = discovery::expand(&args.scores)?;
+    let mut files = Vec::new();
+    let mut errors = 0;
+    for path in &paths {
+        match lint(path, &args) {
+            Ok(Some(file)) => files.push(file),
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("scorelint: {}: {error}", path.display());
+                errors += 1;
+            }
+        }
+    }
+    if args.dump_model {
+        return Ok(ExitCode::from(if errors > 0 { 2 } else { 0 }));
+    }
+    let failed = files.iter().any(|file| fails(&file.report, args.strict));
     let output = Output {
         schema_version: 1,
         files,
@@ -190,16 +211,16 @@ fn run(args: Args) -> Result<bool, String> {
                 .map_err(|error| error.to_string())?
         ),
     }
-    Ok(failed)
+    Ok(ExitCode::from(match (errors, failed) {
+        (0, false) => 0,
+        (0, true) => 1,
+        _ => 2,
+    }))
 }
 
 fn main() -> ExitCode {
-    match run(Args::parse()) {
-        Ok(false) => ExitCode::SUCCESS,
-        Ok(true) => ExitCode::from(1),
-        Err(error) => {
-            eprintln!("scorelint: {error}");
-            ExitCode::from(2)
-        }
-    }
+    run(Args::parse()).unwrap_or_else(|error| {
+        eprintln!("scorelint: {error}");
+        ExitCode::from(2)
+    })
 }

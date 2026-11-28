@@ -396,3 +396,19 @@ fn strict_mode_fails_when_checks_are_incomplete() {
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stdout).contains("Partial"));
 }
+
+#[test]
+fn directories_are_searched_and_unreadable_scores_do_not_stop_the_run() {
+    let directory = TempDir::new().unwrap();
+    copy_demo(&directory, "good.mnx");
+    let broken = directory.path().join("nested").join("broken.mnx");
+    fs::create_dir(broken.parent().unwrap()).unwrap();
+    fs::write(&broken, "not json").unwrap();
+
+    let output = run(&["-f", "json", directory.path().to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(2));
+    let files = parsed(&output)["files"].as_array().unwrap().clone();
+    assert_eq!(files.len(), 1);
+    assert!(files[0]["path"].as_str().unwrap().ends_with("good.mnx"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("broken.mnx"));
+}

@@ -315,6 +315,23 @@ fn newer_mnx_version_is_analyzed_with_explicit_incomplete_coverage() {
 }
 
 #[test]
+fn empty_tie_is_a_limitation_rather_than_an_error() {
+    let input = r#"{
+      "mnx":{"version":1},"global":{"measures":[{"time":{"count":4,"unit":4}}]},
+      "parts":[{"id":"p","measures":[{"sequences":[{"content":[
+        {"type":"event","duration":{"base":"whole"},
+         "notes":[{"pitch":{"step":"C","octave":4},"ties":[{}]}]}
+      ]}]}]}]
+    }"#;
+    let score = scorelint_mnx::parse(input).unwrap();
+    assert!(score.parts[0].measures[0].events[0].notes[0].tied);
+    assert!(score
+        .limitations
+        .iter()
+        .any(|item| item.fact == Fact::TieEndpoints && item.message.contains("unknown note")));
+}
+
+#[test]
 fn pickup_and_open_meter_do_not_use_nominal_boundaries() {
     let input = r#"{
       "mnx":{"version":1},
