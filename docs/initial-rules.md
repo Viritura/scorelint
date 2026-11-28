@@ -126,10 +126,14 @@ confidence and `-` lowered it. The signals are:
 - whether the original or the suggested spelling fits the key signature;
 - whether the suggestion is an unusual spelling such as E-sharp or C-flat;
 - whether respelling would split a repeated note;
-- whether the line moves by semitone in the direction the suggestion follows,
-  sharps rising and flats falling;
+- whether the altered note moves on by semitone in the direction the
+  suggestion follows, sharps rising and flats falling. A semitone approach
+  counts only for the last note of a passage, so augmented seconds and other
+  leaps carry no direction;
 - for `accidental-churn`, whether the alternation crosses a barline, which
   already restates accidentals;
+- whether the part is a harp, whose spelling follows pedal settings that
+  Scorelint does not model;
 - whether another spelling rule independently proposes the same respelling.
 
 Set `minConfidence` on a rule or part to hide weaker findings, for example

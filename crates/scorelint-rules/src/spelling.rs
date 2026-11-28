@@ -31,6 +31,8 @@ struct Entry<'a> {
     note: &'a Note,
     pitch: Pitch,
     fifths: Option<i16>,
+    /// Harp spelling follows pedal settings, which these rules do not model.
+    harp: bool,
 }
 
 struct Passages<'a> {
@@ -81,6 +83,7 @@ fn passages(part: &Part) -> Passages<'_> {
                         note: &event.notes[0],
                         pitch,
                         fifths: measure.written_key_fifths,
+                        harp: false,
                     });
                     expected = Some(event.start + event.duration);
                 }
@@ -153,14 +156,29 @@ fn each_part<'a>(
         if config.level(rule.id(), Some(&part.id), rule.default_level()) == Level::Off {
             continue;
         }
-        let passages = passages(part);
+        let mut passages = passages(part);
         if passages.gaps {
             result.skipped.push(format!("{}: {GAPS}", part.id));
+        }
+        if is_harp(part, config) {
+            for entry in passages.lines.iter_mut().flatten() {
+                entry.harp = true;
+            }
         }
         result.examined += 1;
         visit(part, passages.lines, &mut result);
     }
     result
+}
+
+fn is_harp(part: &Part, config: &Config) -> bool {
+    if let Some((sound_id, _)) = config.instrument(part) {
+        return sound_id.split('.').any(|segment| segment == "harp");
+    }
+    part.name.as_deref().is_some_and(|name| {
+        let name = name.to_lowercase();
+        name.contains("harp") && !name.contains("harpsichord")
+    })
 }
 
 fn unknown_key(part: &Part, result: &mut RuleResult) {
@@ -675,6 +693,17 @@ mod tests {
         assert_eq!(
             confidences(super::CHROMATIC, "{}", vec![quarters(0, 0, &line)]),
             [Confidence::High]
+        );
+    }
+
+    #[test]
+    fn harp_spelling_is_less_certain() {
+        use Step::*;
+        let line = [p(D, 0, 5), p(C, 1, 5), p(C, 0, 5), p(B, 0, 4)];
+        let harp = r#"{"parts":{"p":{"instrument":"pluck.harp"}}}"#;
+        assert_eq!(
+            confidences(super::CHROMATIC, harp, vec![quarters(0, 0, &line)]),
+            [Confidence::Medium]
         );
     }
 

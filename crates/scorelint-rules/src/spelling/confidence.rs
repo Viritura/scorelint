@@ -72,6 +72,12 @@ pub(super) fn assess(run: &[Entry<'_>], index: usize, alternative: Pitch) -> Ass
 
     let previous = index.checked_sub(1).map(|j| run[j].pitch);
     let next = run.get(index + 1).map(|entry| entry.pitch);
+    if run[index].harp {
+        assessment.doubt(
+            1,
+            "harp spelling follows pedal settings, which this check does not model".to_owned(),
+        );
+    }
     if [previous, next].contains(&Some(original)) {
         assessment.doubt(
             1,
