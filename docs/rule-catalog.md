@@ -134,7 +134,7 @@ continue across barlines.
 | Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
 | `voice/secondary-without-primary` | A secondary voice carries notes for several measures while the primary voice on that staff has none, which often means music was entered in the wrong voice | VOICE, DUR | suggestion | prototype; MuseScore or opt-in MNX ordering |
-| `voice/stray-rest` | A secondary voice contains only visible rests in a measure, or a visible secondary rest duplicates another voice's rest at the same position, which is often left over from editing | VOICE, DUR, VISIBLE | suggestion | prototype |
+| `voice/stray-rest` | A secondary voice contains only visible rests in a measure, a voice of only rests shares a staff with a voice of notes, or a visible secondary rest duplicates another voice's rest at the same position, which is often left over from editing | VOICE, DUR, VISIBLE | suggestion | prototype |
 
 Voice roles come from the source format, not from opaque labels. MuseScore
 provides voice order; MNX voice labels have no defined order. An opt-in per-staff

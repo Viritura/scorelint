@@ -82,6 +82,48 @@ fn by_staff(
     Some(staves)
 }
 
+/// Rest-only voices with unrecorded rest visibility that accompany notes on
+/// the same staff, as each voice's first rest and its key. Voices are keyed by
+/// rank when `ranked`, otherwise by source sequence position, so the check
+/// does not depend on which voice is primary. Returns None when an event has
+/// no key, such as a cross-staff event.
+fn rest_voices_beside_notes(events: &[Event], ranked: Option<bool>) -> Option<Vec<(&Event, u32)>> {
+    let mut staves: BTreeMap<u32, BTreeMap<u32, Vec<&Event>>> = BTreeMap::new();
+    for event in events.iter().filter(|e| e.kind != EventKind::Space) {
+        let key = match ranked {
+            Some(assume_order) => voice_order(event, assume_order),
+            None => event.sequence_order,
+        }?;
+        staves
+            .entry(event.staff)
+            .or_default()
+            .entry(key)
+            .or_default()
+            .push(event);
+    }
+    let mut found = Vec::new();
+    for voices in staves.values() {
+        if !voices.values().flatten().any(|e| sounds(e)) {
+            continue;
+        }
+        for (key, events) in voices {
+            // A ranked voice 1 of rests beside a secondary voice of notes is
+            // the primary voice's own rest; that pattern belongs to
+            // voice/secondary-without-primary.
+            if ranked.is_some() && *key == 1 {
+                continue;
+            }
+            if events
+                .iter()
+                .all(|e| e.kind == EventKind::Rest && e.visible.is_none())
+            {
+                found.push((events[0], *key));
+            }
+        }
+    }
+    Some(found)
+}
+
 fn unavailable_measure(score: &Score, part: &Part, index: usize) -> bool {
     score.limitations.iter().any(|limitation| {
         limitation.fact == Fact::Voices
@@ -236,24 +278,54 @@ impl Rule for StrayRestRule {
             }
             let options: StrayRestOptions = config.options(STRAY_REST, Some(&part.id));
             let assume_order = score.source_format == "mnx" && options.assume_mnx_sequence_order;
-            if !ordered(part, &mut result, assume_order) {
-                continue;
-            }
-            result.examined += 1;
+            let is_ordered = ordered(part, &mut result, assume_order);
+            let ranked = is_ordered.then_some(assume_order);
+            let mut examined = is_ordered;
+            let mut unkeyed = false;
             let mut unknown_visibility = false;
+            let mut findings = Vec::new();
             let mut push = |message: String, event: &Event, assumption: &str| {
                 let mut finding =
                     Finding::new(STRAY_REST, "voices", message, event.location.clone());
                 finding.assumptions.push(assumption.to_owned());
-                if assume_order {
+                if assume_order && is_ordered {
                     finding.assumptions.push(
                         "MNX sequences are treated as ordered voices within each staff".to_owned(),
                     );
                 }
-                result.findings.push(finding);
+                findings.push(finding);
             };
             for measure in &part.measures {
                 if unavailable_measure(score, part, measure.index) {
+                    continue;
+                }
+                // The rests may be hidden, but an extra voice on a staff still
+                // calls for fixed multi-voice stem directions rather than
+                // directions chosen from the notes' staff positions.
+                match rest_voices_beside_notes(&measure.events, ranked) {
+                    Some(found) => {
+                        examined |= measure.events.iter().any(|e| e.kind != EventKind::Space);
+                        for (first, key) in found {
+                            let message = if ranked.is_some() {
+                                format!(
+                                    "Voice {key} has only rests while another voice on this \
+                                     staff has notes"
+                                )
+                            } else {
+                                "A voice with only rests accompanies notes on this staff".to_owned()
+                            };
+                            push(
+                                message,
+                                first,
+                                "rest visibility is not recorded; a rest-only voice beside notes \
+                                 is often left over from editing and can fix the other voice's \
+                                 stem directions",
+                            );
+                        }
+                    }
+                    None => unkeyed = true,
+                }
+                if !is_ordered {
                     continue;
                 }
                 for voices in by_staff(&measure.events, assume_order)
@@ -339,6 +411,16 @@ impl Rule for StrayRestRule {
                     .skipped
                     .push(format!("{}: rest visibility is not recorded", part.id));
             }
+            if unkeyed && examined {
+                result.skipped.push(format!(
+                    "{}: cross-staff events prevent checking rest-only voices in some measures",
+                    part.id
+                ));
+            }
+            if examined {
+                result.examined += 1;
+            }
+            result.findings.append(&mut findings);
         }
         result
     }
@@ -349,7 +431,7 @@ mod tests {
     use crate::analyze;
     use crate::test_support::{event, measure, part, score};
     use scorelint_core::config::Config;
-    use scorelint_core::model::{Event, Measure};
+    use scorelint_core::model::{Event, EventKind, Measure};
     use scorelint_core::pitch::{Pitch, Step};
     use scorelint_core::{CoverageStatus, Time};
 
@@ -475,5 +557,83 @@ mod tests {
         let (findings, status) = run(super::STRAY_REST, vec![measure(0, vec![unordered])]);
         assert!(findings.is_empty());
         assert_eq!(status, CoverageStatus::NotChecked);
+    }
+
+    fn sequenced(selector: &str, sequence: u32, kind: EventKind, staff: u32) -> Event {
+        let mut event = voiced(selector, 0, kind == EventKind::Notes, None);
+        event.voice_order = None;
+        event.sequence_order = Some(sequence);
+        event.kind = kind;
+        event.staff = staff;
+        event.duration = Time::from_integer(1);
+        event
+    }
+
+    #[test]
+    fn rest_only_sequence_beside_notes_without_voice_order() {
+        use EventKind::{Notes, Rest, Space};
+        let mut full_measure = sequenced("m3/2", 2, Rest, 1);
+        full_measure.full_measure_rest = true;
+        let mut hidden = sequenced("m6/2", 2, Rest, 1);
+        hidden.visible = Some(false);
+        let mut cross_staff = sequenced("m7/1", 1, Notes, 2);
+        cross_staff.sequence_order = None;
+        let (findings, status) = run(
+            super::STRAY_REST,
+            vec![
+                measure(
+                    0,
+                    vec![
+                        sequenced("m1/1", 1, Notes, 1),
+                        sequenced("m1/2", 2, Rest, 1),
+                    ],
+                ),
+                // Either sequence order: MNX does not say which voice is primary.
+                measure(
+                    1,
+                    vec![
+                        sequenced("m2/1", 1, Rest, 1),
+                        sequenced("m2/2", 2, Notes, 1),
+                    ],
+                ),
+                measure(2, vec![sequenced("m3/1", 1, Notes, 1), full_measure]),
+                // Spacers, rests on another staff, and hidden rests are not reported.
+                measure(
+                    3,
+                    vec![
+                        sequenced("m4/1", 1, Notes, 1),
+                        sequenced("m4/2", 2, Space, 1),
+                    ],
+                ),
+                measure(
+                    4,
+                    vec![
+                        sequenced("m5/1", 1, Notes, 1),
+                        sequenced("m5/2", 1, Rest, 2),
+                    ],
+                ),
+                measure(5, vec![sequenced("m6/1", 1, Notes, 1), hidden]),
+                // A cross-staff event has no sequence position on its staff.
+                measure(6, vec![sequenced("m7/2", 2, Rest, 1), cross_staff]),
+            ],
+        );
+        assert_eq!(findings, ["m1/2", "m2/1", "m3/2"]);
+        assert_eq!(status, CoverageStatus::Partial);
+    }
+
+    #[test]
+    fn ranked_rest_voice_with_unknown_visibility() {
+        let bar = |name: &str, rests_in: u32| {
+            measure(
+                0,
+                vec![
+                    voiced(&format!("{name}/1"), 1, rests_in != 1, None),
+                    voiced(&format!("{name}/2"), 2, rests_in != 2, None),
+                ],
+            )
+        };
+        let (findings, _) = run(super::STRAY_REST, vec![bar("a", 2), bar("b", 1)]);
+        // Voice 1 rests beside voice 2 notes are the primary voice's own rests.
+        assert_eq!(findings, ["a/2"]);
     }
 }
