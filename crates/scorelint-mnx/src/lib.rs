@@ -361,6 +361,7 @@ struct EventSummary {
 }
 
 fn resolve(part: &mut Part, pending: &mut Pending, beams: Vec<PendingBeam>) -> Result<()> {
+    part.glissando_marks = std::mem::take(&mut pending.glissando_marks);
     let mut events = BTreeMap::new();
     let mut note_ids = BTreeSet::new();
     for measure in &part.measures {
@@ -593,6 +594,7 @@ fn parse_part(
         glissandi: Vec::new(),
         ties: Vec::new(),
         slurs: Vec::new(),
+        glissando_marks: Vec::new(),
     };
     let mut pending_beams = Vec::new();
     for (measure_index, (raw_measure, global)) in raw_measures.iter().zip(globals).enumerate() {
@@ -650,6 +652,7 @@ fn parse_part(
                 Fact::TieEndpoints,
                 Fact::Slurs,
                 Fact::Articulations,
+                Fact::GlissandoStyles,
                 Fact::Beams,
                 Fact::Glissandi,
                 Fact::Voices,
@@ -822,6 +825,7 @@ pub fn parse(input: &str) -> Result<Score> {
             Fact::TieEndpoints,
             Fact::Slurs,
             Fact::Articulations,
+            Fact::GlissandoStyles,
             Fact::Clef,
             Fact::Beams,
             Fact::Glissandi,

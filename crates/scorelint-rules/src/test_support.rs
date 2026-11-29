@@ -27,6 +27,7 @@ pub fn part(id: &str, measures: Vec<Measure>) -> Part {
         glissandi: Vec::new(),
         ties: Vec::new(),
         slurs: Vec::new(),
+        glissando_marks: Vec::new(),
     };
     for measure in &mut part.measures {
         for event in &mut measure.events {

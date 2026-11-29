@@ -27,6 +27,7 @@ fn score() -> Score {
                     measures: Vec::new(),
                     glissandi: Vec::new(),
                     slurs: Vec::new(),
+                    glissando_marks: Vec::new(),
                     ties: vec![Tie {
                         start_midi: Some(68),
                         end_midi: Some(68),

@@ -99,6 +99,30 @@ coverage.
 
 ## Notation
 
+### `harp/glissando-style` (check, warning)
+
+- **Finding:** a straight harp glissando under the default wavy preference,
+  or a wavy line with `"options": { "style": "straight" }`. Dashed and dotted
+  MusicXML lines also differ from either preference.
+- **Non-finding:** a matching harp line, a non-harp part, or portamento/slide
+  rather than glissando. Instrument and rule overrides apply per part.
+- **Unavailable:** an unknown instrument, Dorico line style, or an omitted
+  MuseScore type without saved style settings. Unknown style is not assumed
+  to be straight or wavy.
+
+The preference is applied to each glissando even if every line in the score
+uses the same nonpreferred style. It is a house-style policy, not a universal
+notation requirement. The only option is `style`, accepting `wavy` (default)
+or `straight`; setting the rule to `off` disables the policy.
+
+Line-style marks are independent of pitch and endpoint resolution, so
+glissandi starting on chords or with unresolved targets can still be checked.
+MNX extension omission means straight; MusicXML omission means wavy.
+MuseScore reads the line's `glissandoType` (not its playback
+`glissandoStyle`), then embedded or external saved style. An archive without
+a style file uses the format's straight default. Findings carry the source
+location and an advisory style-change suggestion, not an automatic edit.
+
 ### `strings/slur-tenuto` (suggestion, warning)
 
 - **Finding:** consecutive C4 quarter notes under a violin slur with no

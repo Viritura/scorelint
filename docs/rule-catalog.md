@@ -107,6 +107,7 @@ rules are opt-in analyses and are off by default.
 
 | Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
+| `harp/glissando-style` | Compare each harp glissando line with a configurable wavy or straight preference; default to wavy and do not infer unknown inherited styles | INST, GLISSSTYLE | check | prototype; MNX, MusicXML, and MuseScore; warning by default |
 | `harp/pedal-feasibility` | Explore pedal feasibility only with explicit assumptions; pedal diagrams are source-specific and their absence is not an error | INST, PITCH, SPELL, PEDAL | optional analysis | deferred |
 | `keyboard/hand-span` | Explore hand span across staves only when hand assignments and a reach are known; a staff is not necessarily a hand | INST, PITCH, STAVES, HAND | optional analysis | deferred |
 | `timpani/drums` | Explore feasibility against an explicitly configured drum inventory and tuning assumptions | INST, PITCH, TEMPO, CONFIG | optional analysis | deferred |

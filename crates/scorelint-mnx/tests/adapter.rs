@@ -3,6 +3,44 @@ use scorelint_core::pitch::{Pitch, Step};
 use scorelint_core::Time;
 
 #[test]
+fn harp_glissando_style_does_not_require_resolved_single_note_endpoints() {
+    for (style, expected) in [(None, 1), (Some("straight"), 1), (Some("wavy"), 0)] {
+        let mut gliss = serde_json::json!({"target":"missing"});
+        if let Some(style) = style {
+            gliss["style"] = serde_json::json!(style);
+        }
+        let source = serde_json::json!({
+            "mnx":{"version":1}, "global":{"measures":[{"time":{"count":4,"unit":4}}]},
+            "parts":[{"id":"p", "name":"Harp", "measures":[{"sequences":[{"content":[{
+                "id":"a", "duration":{"base":"quarter"},
+                "notes":[{"pitch":{"step":"C","octave":4}},{"pitch":{"step":"E","octave":4}}],
+                "_x":{"viritura":{"glissandos":[gliss]}}
+            }]}]}]}]
+        });
+        let parsed = scorelint_mnx::parse(&source.to_string()).unwrap();
+        assert!(parsed.parts[0].glissandi.is_empty());
+        let report = scorelint_rules::analyze(&parsed, &Default::default()).unwrap();
+        let findings: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.rule_id == "harp/glissando-style")
+            .collect();
+        assert_eq!(findings.len(), expected);
+        if let Some(finding) = findings.first() {
+            assert_eq!(
+                finding.location.selector,
+                "/parts/0/measures/0/sequences/0/content/0/_x/viritura/glissandos/0"
+            );
+        }
+        let mut portamento = source;
+        portamento["parts"][0]["measures"][0]["sequences"][0]["content"][0]["_x"]["viritura"]
+            ["glissandos"][0]["kind"] = serde_json::json!("portamento");
+        let parsed = scorelint_mnx::parse(&portamento.to_string()).unwrap();
+        assert!(parsed.parts[0].glissando_marks.is_empty());
+    }
+}
+
+#[test]
 fn repeated_string_slurs_need_tenuto_and_unresolved_targets_are_reported() {
     for marking in ["", "tenuto", "staccato", "staccatissimo"] {
         let markings = if marking.is_empty() {

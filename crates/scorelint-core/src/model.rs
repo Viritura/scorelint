@@ -46,6 +46,7 @@ pub enum Fact {
     TieEndpoints,
     Slurs,
     Articulations,
+    GlissandoStyles,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -135,6 +136,10 @@ pub struct Part {
     pub ties: Vec<Tie>,
     #[serde(default)]
     pub slurs: Vec<Slur>,
+    /// Authored glissando marks, independent of whether their pitches or
+    /// endpoints can be resolved.
+    #[serde(default)]
+    pub glissando_marks: Vec<GlissandoMark>,
 }
 
 /// Concert pitch minus written pitch.
@@ -389,6 +394,34 @@ pub struct Glissando {
     pub end_midi: i16,
     pub location: SourceLocation,
     pub target: SourceLocation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GlissandoStyle {
+    Straight,
+    Wavy,
+    Dashed,
+    Dotted,
+}
+
+impl GlissandoStyle {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Straight => "straight",
+            Self::Wavy => "wavy",
+            Self::Dashed => "dashed",
+            Self::Dotted => "dotted",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlissandoMark {
+    /// None when a saved or inherited line style cannot be determined.
+    pub style: Option<GlissandoStyle>,
+    pub location: SourceLocation,
 }
 
 /// A tie whose source names both of its notes.

@@ -8,8 +8,8 @@ use beams::{beam, BeamStart};
 use num_traits::{CheckedAdd, CheckedMul, CheckedSub};
 use roxmltree::Node;
 use scorelint_core::model::{
-    ClefChange, Event, EventKind, Fact, Glissando, Limitation, Measure, Meter, Note, Part,
-    SourceLocation, Transposition,
+    ClefChange, Event, EventKind, Fact, Glissando, GlissandoMark, GlissandoStyle, Limitation,
+    Measure, Meter, Note, Part, SourceLocation, Transposition,
 };
 use scorelint_core::pitch::{Pitch, Step};
 use scorelint_core::Time;
@@ -300,6 +300,7 @@ fn attributes(
                 Fact::Ties,
                 Fact::Slurs,
                 Fact::Articulations,
+                Fact::GlissandoStyles,
                 Fact::Beams,
                 Fact::Glissandi,
             ] {
@@ -427,6 +428,17 @@ fn glissando(
             }
             let key = marker.attribute("number").unwrap_or("1").to_owned();
             if kind == "start" {
+                let style = match marker.attribute("line-type") {
+                    None | Some("wavy") => GlissandoStyle::Wavy,
+                    Some("solid") => GlissandoStyle::Straight,
+                    Some("dashed") => GlissandoStyle::Dashed,
+                    Some("dotted") => GlissandoStyle::Dotted,
+                    Some(_) => return Err(invalid(*marker, "unknown glissando line-type")),
+                };
+                part.glissando_marks.push(GlissandoMark {
+                    style: Some(style),
+                    location: at.clone(),
+                });
                 if let Some(start) = state.glissandi.get_mut(&key) {
                     start.open_count += 1;
                     start.ambiguous = true;
@@ -692,6 +704,7 @@ pub fn parse(
         glissandi: Vec::new(),
         ties: Vec::new(),
         slurs: Vec::new(),
+        glissando_marks: Vec::new(),
     };
     for (measure_index, raw) in children(node, "measure").enumerate() {
         let number = raw

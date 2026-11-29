@@ -27,7 +27,7 @@ const GRACE_TAGS: [&str; 8] = [
 ];
 
 /// Facts a measure repeat hides, since its content is not written out.
-const REPEATED_FACTS: [Fact; 9] = [
+const REPEATED_FACTS: [Fact; 10] = [
     Fact::Rhythm,
     Fact::SoundingPitch,
     Fact::WrittenPitch,
@@ -35,6 +35,7 @@ const REPEATED_FACTS: [Fact; 9] = [
     Fact::TieEndpoints,
     Fact::Slurs,
     Fact::Articulations,
+    Fact::GlissandoStyles,
     Fact::Beams,
     Fact::Glissandi,
 ];

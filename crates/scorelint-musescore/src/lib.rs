@@ -6,6 +6,7 @@
 
 mod archive;
 mod beaming;
+mod glissando_style;
 mod ottava;
 mod parts;
 mod pitch_display;
@@ -19,7 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use roxmltree::{Document, Node};
 use scorelint_core::model::{
-    Fact, KeySignature, Limitation, Measure, Part, Score, SourceLocation, Transposition,
+    Fact, GlissandoStyle, KeySignature, Limitation, Measure, Part, Score, SourceLocation,
+    Transposition,
 };
 use thiserror::Error;
 
@@ -97,6 +99,7 @@ pub fn parse_mscx(input: &str) -> Result<Score> {
         &Source::new(input, None),
         hash,
         PitchDisplay::Unknown,
+        None,
     )?
     .score)
 }
@@ -105,7 +108,15 @@ pub fn parse_mscx(input: &str) -> Result<Score> {
 pub fn parse_mscx_with_style(input: &str, style: &str) -> Result<Score> {
     let hash = scorelint_core::model::source_sha256(input);
     let display = pitch_display::from_style_file(style)?;
-    Ok(parse_document(input, &Source::new(input, None), hash, display)?.score)
+    let glissando_style = glissando_style::from_style_file(style)?;
+    Ok(parse_document(
+        input,
+        &Source::new(input, None),
+        hash,
+        display,
+        Some(glissando_style),
+    )?
+    .score)
 }
 
 /// Parse a compressed `.mscz` score. The archive name, if known, selects the
@@ -123,13 +134,17 @@ pub fn parse_mscz(bytes: &[u8], archive_name: Option<&str>) -> Result<Score> {
         &Source::new(&main.text, Some(main.entry.clone())),
         hash.clone(),
         display,
+        Some(match &main.style {
+            Some(style) => glissando_style::from_style_file(style)?,
+            None => GlissandoStyle::Straight,
+        }),
     )?;
     let mut excerpt_keys = BTreeMap::<String, ExcerptKeys>::new();
     archive::visit_excerpts(bytes, |entry, text| {
         let source = Source::new(&text, Some(entry.to_owned()));
         // Excerpts store written keys independently of the full-score pitch
         // display; trust actualKey, but do not infer missing written keys.
-        match parse_document(&text, &source, hash.clone(), PitchDisplay::Unknown) {
+        match parse_document(&text, &source, hash.clone(), PitchDisplay::Unknown, None) {
             Ok(excerpt) => collect_excerpt_keys(&mut excerpt_keys, excerpt),
             Err(error) => parsed.score.limitations.push(Limitation {
                 fact: Fact::Key,
@@ -209,6 +224,7 @@ fn parse_document(
     source: &Source,
     hash: String,
     display: PitchDisplay,
+    glissando_style: Option<GlissandoStyle>,
 ) -> Result<ParsedDocument> {
     let document = Document::parse(text)?;
     let root = document.root_element();
@@ -241,7 +257,7 @@ fn parse_document(
         pitch_display,
     };
     let mut limits = Limits::default();
-    let mut spanners = Spanners::default();
+    let mut spanners = Spanners::new(glissando_style::resolve(score, glissando_style)?);
     let mut parts = Vec::new();
     let mut unverifiable_key_positions = BTreeMap::new();
     let mut next_staff = 0;
@@ -484,5 +500,6 @@ fn merge(
         glissandi: Vec::new(),
         ties: Vec::new(),
         slurs: Vec::new(),
+        glissando_marks: Vec::new(),
     }
 }

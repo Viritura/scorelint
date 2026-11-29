@@ -62,6 +62,66 @@ fn rule_findings(score: &Score, rule: &str) -> Vec<String> {
 }
 
 #[test]
+fn harp_glissando_type_is_not_playback_style_and_honors_saved_defaults() {
+    let harp = "<instrumentId>pluck.harp</instrumentId>";
+    for (definition, expected) in [
+        ("<glissandoType>0</glissandoType>", 1),
+        ("<glissandoType>1</glissandoType>", 0),
+    ] {
+        let voice = chord("quarter", &note(60, 14, &format!(
+            "<Spanner type=\"Glissando\"><Glissando>{definition}<glissandoStyle>1</glissandoStyle></Glissando></Spanner>"
+        )));
+        let parsed = parse_mscx(&score("4.70", harp, &[&voice])).unwrap();
+        assert_eq!(
+            rule_findings(&parsed, "harp/glissando-style").len(),
+            expected
+        );
+    }
+    let voice = chord("quarter", &note(60, 14,
+        "<Spanner type=\"Glissando\"><Glissando><glissandoStyle>1</glissandoStyle></Glissando></Spanner>"));
+    let source = score("4.70", harp, &[&voice]);
+    let parsed = parse_mscx(&source).unwrap();
+    let report = scorelint_rules::analyze(&parsed, &Default::default()).unwrap();
+    assert!(rule_findings(&parsed, "harp/glissando-style").is_empty());
+    assert!(report
+        .coverage
+        .iter()
+        .any(|c| c.rule_id == "harp/glissando-style"
+            && c.status == scorelint_core::CoverageStatus::NotChecked));
+    for (style, expected) in [
+        (
+            r#"<museScore version="4.70"><Style><glissandoType>1</glissandoType></Style></museScore>"#,
+            0,
+        ),
+        (r#"<museScore version="4.70"><Style/></museScore>"#, 1),
+    ] {
+        let parsed = scorelint_musescore::parse_mscx_with_style(&source, style).unwrap();
+        assert_eq!(
+            rule_findings(&parsed, "harp/glissando-style").len(),
+            expected
+        );
+        let archive = stored_zip(&[
+            ("piece.mscx", source.as_bytes()),
+            ("score_style.mss", style.as_bytes()),
+        ]);
+        let parsed = parse_mscz(&archive, Some("piece.mscz")).unwrap();
+        assert_eq!(
+            rule_findings(&parsed, "harp/glissando-style").len(),
+            expected
+        );
+    }
+    let archive = stored_zip(&[("piece.mscx", source.as_bytes())]);
+    let parsed = parse_mscz(&archive, Some("piece.mscz")).unwrap();
+    assert_eq!(rule_findings(&parsed, "harp/glissando-style").len(), 1);
+    let embedded = source.replace(
+        "<Score>",
+        "<Score><Style><glissandoType>1</glissandoType></Style>",
+    );
+    let parsed = parse_mscx(&embedded).unwrap();
+    assert!(rule_findings(&parsed, "harp/glissando-style").is_empty());
+}
+
+#[test]
 fn repeated_string_slurs_use_chord_anchors_and_articulations() {
     for marking in [
         "",

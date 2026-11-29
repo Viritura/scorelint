@@ -3,6 +3,46 @@ use scorelint_core::pitch::{Pitch, Step};
 use scorelint_core::Time;
 
 #[test]
+fn harp_glissando_style_honors_musicxml_default_and_line_types() {
+    for (line_type, expected) in [
+        ("", 0),
+        (r#"line-type="wavy""#, 0),
+        (r#"line-type="solid""#, 1),
+        (r#"line-type="dashed""#, 1),
+        (r#"line-type="dotted""#, 1),
+    ] {
+        let source = format!(
+            r#"<score-partwise version="4.0">
+          <part-list><score-part id="p"><part-name>Harp</part-name></score-part></part-list>
+          <part id="p"><measure number="1"><attributes><divisions>1</divisions></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+              <notations><glissando type="start" {line_type}/></notations>
+            </note>
+          </measure></part>
+        </score-partwise>"#
+        );
+        let parsed = scorelint_musicxml::parse(&source).unwrap();
+        assert!(parsed.parts[0].glissandi.is_empty());
+        let report = scorelint_rules::analyze(&parsed, &Default::default()).unwrap();
+        let findings: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.rule_id == "harp/glissando-style")
+            .collect();
+        assert_eq!(findings.len(), expected);
+        if let Some(finding) = findings.first() {
+            assert_eq!(
+                finding.location.selector,
+                "/score-partwise/part[1]/measure[1]/note[1]"
+            );
+        }
+        let slide = source.replace("glissando", "slide");
+        let parsed = scorelint_musicxml::parse(&slide).unwrap();
+        assert!(parsed.parts[0].glissando_marks.is_empty());
+    }
+}
+
+#[test]
 fn repeated_string_slurs_and_articulations_are_read_across_barlines() {
     for marking in ["", "<tenuto/>", "<staccato/>", "<detached-legato/>"] {
         let source = format!(

@@ -132,6 +132,7 @@ Warnings and informational findings alone do not fail a command.
 | `orchestral/range` | info | | Approximate sounding ranges for the strings and tenor trombone. |
 | `orchestral/string-stops` | off | | Simplified adjacent-string assignment and hand-span model for simultaneous stops. |
 | `strings/slur-tenuto` | warning | | Adjacent repeated written pitches under a bowed-string slur without tenuto or other separating articulation marks, which may look like a tie. |
+| `harp/glissando-style` | warning | `style` | Harp glissando lines that differ from the selected `wavy` (default) or `straight` house style. |
 | `orchestral/trombone-glissando` | off | | Approximate single-partial slide paths for tenor trombone, optionally including F attachment. |
 | `instrument/transposition` | warning | `instruments` | Part transpositions that differ from the preset's transpositions for the instrument. |
 | `instrument/transposed-key` | warning | | Displayed key signatures that do not match the concert key transposed for the part, such as concert keys left on clarinet, horn, or trumpet staves. MuseScore concert-pitch scores use saved part excerpts when available; unmatched or incomplete written keys are reported as not checked. |
@@ -164,6 +165,26 @@ continuity, and unavailable pitches make coverage incomplete. MNX, MusicXML,
 and MuseScore supply slurs and articulations; Dorico does not yet, so this
 rule is not checked there. Disable it globally or per part with
 `"strings/slur-tenuto": "off"` when a different bowing convention is intended.
+
+`harp/glissando-style` checks every known harp glissando line against one
+preferred style, not just scores containing a mixture. The default preference
+is wavy. Select straight globally or per part with:
+
+```json
+{
+  "rules": {
+    "harp/glissando-style": { "options": { "style": "straight" } }
+  }
+}
+```
+
+MNX extension glissandi default to straight when the source omits `style`;
+MusicXML glissandi default to wavy. MuseScore uses explicit `glissandoType`,
+then saved style settings. Bare MuseScore files without those settings have
+unknown inherited style, not an assumed straight line. Dorico line styles are
+not yet read. Unknown styles are reported as incomplete coverage. Line style
+can be checked even when pitches or endpoints cannot be resolved. Portamento
+and MusicXML slide markings are not treated as harp glissandi.
 
 MuseScore records voice order. MNX sequences represent voices, but MNX voice
 names are opaque and do not specify which voice is primary. For scores that

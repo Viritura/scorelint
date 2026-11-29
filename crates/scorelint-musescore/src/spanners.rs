@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use roxmltree::Node;
-use scorelint_core::model::{Fact, Glissando, Limitation, Part, Slur, SourceLocation, Tie};
+use scorelint_core::model::{
+    Fact, Glissando, GlissandoMark, GlissandoStyle, Limitation, Part, Slur, SourceLocation, Tie,
+};
 use scorelint_core::pitch::Pitch;
 use scorelint_core::Time;
 
@@ -64,6 +66,8 @@ pub(crate) struct Spanners {
     slur_starts: Vec<(usize, SourceLocation, Anchor)>,
     slur_ends: Vec<(Anchor, SourceLocation)>,
     limitations: Vec<Limitation>,
+    glissando_style: Option<GlissandoStyle>,
+    glissando_marks: Vec<(usize, GlissandoMark)>,
 }
 
 fn limit(limitations: &mut Vec<Limitation>, message: &str, location: SourceLocation) {
@@ -85,6 +89,13 @@ fn limit_fact(
 }
 
 impl Spanners {
+    pub(crate) fn new(glissando_style: Option<GlissandoStyle>) -> Self {
+        Self {
+            glissando_style,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn event(
         &mut self,
         chord: Node<'_, '_>,
@@ -149,6 +160,21 @@ impl Spanners {
                     }
                 }
                 Some("Glissando") => {
+                    let definition = child(spanner, "Glissando");
+                    if definition.is_some() || child(spanner, "next").is_some() {
+                        let style = definition
+                            .map(crate::glissando_style::explicit)
+                            .transpose()?
+                            .flatten()
+                            .or(self.glissando_style);
+                        self.glissando_marks.push((
+                            part,
+                            GlissandoMark {
+                                style,
+                                location: location.clone(),
+                            },
+                        ));
+                    }
                     if let Some(next) = child(spanner, "next").and_then(|n| child(n, "location")) {
                         self.starts.push(Start {
                             part,
@@ -177,6 +203,9 @@ impl Spanners {
     }
 
     pub(crate) fn resolve(mut self, parts: &mut [Part]) -> Vec<Limitation> {
+        for (part, mark) in self.glissando_marks {
+            parts[part].glissando_marks.push(mark);
+        }
         for (anchor, location) in &self.slur_ends {
             if !self
                 .slur_starts

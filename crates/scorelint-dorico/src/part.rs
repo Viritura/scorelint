@@ -527,6 +527,7 @@ pub(crate) fn build(
         (Fact::TieEndpoints, "Dorico derives ties from note lengths, so their endpoints always match"),
         (Fact::Slurs, "Dorico slurs are not yet read"),
         (Fact::Articulations, "Dorico articulation marks are not yet read"),
+        (Fact::GlissandoStyles, "Dorico glissando line styles are not yet read"),
     ] {
         builder.limits.add(fact, message, location.clone());
     }
@@ -557,6 +558,7 @@ pub(crate) fn build(
             glissandi: Vec::new(),
             ties: Vec::new(),
             slurs: Vec::new(),
+            glissando_marks: Vec::new(),
         },
         notes,
         glissandi,

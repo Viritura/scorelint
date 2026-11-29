@@ -1,6 +1,7 @@
 //! Built-in rules implemented exclusively through Scorelint's public API.
 
 mod clefs;
+mod harp;
 mod instrument;
 mod range;
 mod rhythm;
@@ -16,6 +17,7 @@ mod voices;
 use scorelint_core::{analyze_with_rules, AnalysisError, Config, Report, Rule, Score};
 
 pub use clefs::ClefRule;
+pub use harp::HarpGlissandoStyleRule;
 pub use instrument::{TransposedKeyRule, TranspositionRule};
 pub use range::RangeRule;
 pub use rhythm::{BeamRule, MidBarRule};
@@ -35,6 +37,7 @@ pub fn builtin_rules() -> Vec<Box<dyn Rule>> {
         Box::new(RangeRule),
         Box::new(StringStopsRule),
         Box::new(StringSlurTenutoRule),
+        Box::new(HarpGlissandoStyleRule),
         Box::new(TromboneGlissRule),
         Box::new(MidBarRule),
         Box::new(BeamRule),

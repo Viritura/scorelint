@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
-use scorelint_core::model::{Event, EventKind, Fact, Limitation, Note, SourceLocation};
+use scorelint_core::model::{
+    Event, EventKind, Fact, GlissandoMark, GlissandoStyle, Limitation, Note, SourceLocation,
+};
 use scorelint_core::pitch::{Pitch, Step};
 use scorelint_core::Time;
 use serde_json::Value;
@@ -74,6 +76,7 @@ pub struct Pending {
     pub ties: Vec<PendingTie>,
     pub glissandi: Vec<PendingGliss>,
     pub slurs: Vec<PendingSlur>,
+    pub glissando_marks: Vec<GlissandoMark>,
     pub limitations: Vec<Limitation>,
 }
 
@@ -254,7 +257,24 @@ fn event(
                 required(gliss, "target", &gliss_path)?,
                 &format!("{gliss_path}/target"),
             )?;
-            if optional_string(gliss, "kind", &gliss_path)? == Some("portamento") {
+            let portamento = optional_string(gliss, "kind", &gliss_path)? == Some("portamento");
+            if !portamento {
+                let style = match optional_string(gliss, "style", &gliss_path)? {
+                    None | Some("straight") => GlissandoStyle::Straight,
+                    Some("wavy") => GlissandoStyle::Wavy,
+                    Some(_) => {
+                        return Err(invalid(
+                            &format!("{gliss_path}/style"),
+                            "expected straight or wavy",
+                        ))
+                    }
+                };
+                pending.glissando_marks.push(GlissandoMark {
+                    style: Some(style),
+                    location: ctx.location(&gliss_path, start, event_staff, None),
+                });
+            }
+            if portamento {
                 pending.limit(
                     Fact::Glissandi,
                     "Portamento is not evaluated as an ordinary trombone glissando",
@@ -451,6 +471,7 @@ pub fn content(
                     Fact::TieEndpoints,
                     Fact::Slurs,
                     Fact::Articulations,
+                    Fact::GlissandoStyles,
                     Fact::Beams,
                     Fact::Glissandi,
                     Fact::Voices,
