@@ -27,12 +27,14 @@ const GRACE_TAGS: [&str; 8] = [
 ];
 
 /// Facts a measure repeat hides, since its content is not written out.
-const REPEATED_FACTS: [Fact; 7] = [
+const REPEATED_FACTS: [Fact; 9] = [
     Fact::Rhythm,
     Fact::SoundingPitch,
     Fact::WrittenPitch,
     Fact::Ties,
     Fact::TieEndpoints,
+    Fact::Slurs,
+    Fact::Articulations,
     Fact::Beams,
     Fact::Glissandi,
 ];
@@ -236,6 +238,21 @@ impl Voice {
                 return Err(invalid(node, "chord contains no notes"));
             }
         }
+        if !rest {
+            spanners.event(
+                node,
+                scope.staff.part_index,
+                Anchor {
+                    staff: scope.staff.score_staff,
+                    voice: self.index as i64,
+                    measure: scope.measure as i64,
+                    offset: start,
+                    grace: grace_index,
+                    note: 0,
+                },
+                &at,
+            )?;
+        }
         let event = Event {
             id: optional_text(node, "eid"),
             location: at,
@@ -334,5 +351,12 @@ fn read_note(
         written,
         sounding_midi,
         tied,
+        detached: children(chord, "Articulation").any(|mark| {
+            optional_text(mark, "subtype").is_some_and(|name| {
+                ["articTenuto", "articStaccato", "articStaccatissimo"]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+            })
+        }),
     })
 }

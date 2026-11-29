@@ -4,6 +4,7 @@ mod clefs;
 mod instrument;
 mod range;
 mod rhythm;
+mod slurs;
 mod spelling;
 mod stops;
 #[cfg(test)]
@@ -18,6 +19,7 @@ pub use clefs::ClefRule;
 pub use instrument::{TransposedKeyRule, TranspositionRule};
 pub use range::RangeRule;
 pub use rhythm::{BeamRule, MidBarRule};
+pub use slurs::StringSlurTenutoRule;
 pub use spelling::{ChromaticRule, ChurnRule, MelodicIntervalRule};
 pub use stops::StringStopsRule;
 pub use ties::TiePitchRule;
@@ -32,6 +34,7 @@ pub fn builtin_rules() -> Vec<Box<dyn Rule>> {
         Box::new(TransposedKeyRule),
         Box::new(RangeRule),
         Box::new(StringStopsRule),
+        Box::new(StringSlurTenutoRule),
         Box::new(TromboneGlissRule),
         Box::new(MidBarRule),
         Box::new(BeamRule),

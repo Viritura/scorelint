@@ -1,4 +1,5 @@
 mod beams;
+mod slurs;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -54,6 +55,7 @@ struct State {
     staff_meters: bool,
     staff_keys: bool,
     glissandi: BTreeMap<String, GlissStart>,
+    slurs: slurs::Slurs,
     limitations: Vec<Limitation>,
 }
 
@@ -296,6 +298,8 @@ fn attributes(
                 Fact::SoundingPitch,
                 Fact::WrittenPitch,
                 Fact::Ties,
+                Fact::Slurs,
+                Fact::Articulations,
                 Fact::Beams,
                 Fact::Glissandi,
             ] {
@@ -562,9 +566,20 @@ fn note(
             written,
             sounding_midi,
             tied,
+            detached: children(node, "notations")
+                .flat_map(|notations| children(notations, "articulations"))
+                .flat_map(|articulations| articulations.children())
+                .any(|mark| {
+                    mark.is_element()
+                        && matches!(
+                            mark.tag_name().name(),
+                            "tenuto" | "staccato" | "staccatissimo" | "detached-legato"
+                        )
+                }),
         });
         glissando(node, sounding_midi, &at, part, state)?;
     }
+    state.slurs.read(node, &at, part)?;
     let event = Event {
         id: node.attribute("id").map(str::to_owned),
         location: at.clone(),
@@ -646,6 +661,7 @@ pub fn parse(
         staff_meters: false,
         staff_keys: false,
         glissandi: BTreeMap::new(),
+        slurs: slurs::Slurs::default(),
         limitations: Vec::new(),
     };
     if concert_score {
@@ -675,6 +691,7 @@ pub fn parse(
         measures: Vec::new(),
         glissandi: Vec::new(),
         ties: Vec::new(),
+        slurs: Vec::new(),
     };
     for (measure_index, raw) in children(node, "measure").enumerate() {
         let number = raw
@@ -762,6 +779,9 @@ pub fn parse(
         }
         part.measures.push(measure);
     }
+    state
+        .limitations
+        .extend(std::mem::take(&mut state.slurs).finish());
     if state.staff_meters {
         state.limit(
             Fact::Meter,

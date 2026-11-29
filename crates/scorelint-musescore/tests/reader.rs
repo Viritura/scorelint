@@ -62,6 +62,58 @@ fn rule_findings(score: &Score, rule: &str) -> Vec<String> {
 }
 
 #[test]
+fn repeated_string_slurs_use_chord_anchors_and_articulations() {
+    for marking in [
+        "",
+        "articTenutoAbove",
+        "articStaccatoBelow",
+        "articTenutoStaccatoAbove",
+    ] {
+        let articulation = if marking.is_empty() {
+            String::new()
+        } else {
+            format!("<Articulation><subtype>{marking}</subtype></Articulation>")
+        };
+        let start = r#"<Spanner type="Slur"><Slur/><next><location><fractions>1/4</fractions></location></next></Spanner>"#;
+        let end = r#"<Spanner type="Slur"><prev><location><fractions>-1/4</fractions></location></prev></Spanner>"#;
+        let voice = format!(
+            "{START}{}{}",
+            chord(
+                "quarter",
+                &format!("{}{start}{articulation}", note(60, 14, ""))
+            ),
+            chord(
+                "quarter",
+                &format!("{}{end}{articulation}", note(60, 14, ""))
+            )
+        );
+        let parsed = parse_mscx(&score(
+            "4.70",
+            "<instrumentId>strings.viola</instrumentId>",
+            &[&voice],
+        ))
+        .unwrap();
+        assert_eq!(parsed.parts[0].slurs.len(), 1);
+        let findings = rule_findings(&parsed, "strings/slur-tenuto");
+        assert_eq!(findings.len(), usize::from(marking.is_empty()));
+        if let Some(selector) = findings.first() {
+            assert!(selector.ends_with("/Chord[1]"));
+        }
+        let missing = voice.replace("<fractions>1/4</fractions>", "<fractions>3/4</fractions>");
+        let parsed = parse_mscx(&score(
+            "4.70",
+            "<instrumentId>strings.viola</instrumentId>",
+            &[&missing],
+        ))
+        .unwrap();
+        assert!(parsed
+            .limitations
+            .iter()
+            .any(|limit| limit.fact == Fact::Slurs));
+    }
+}
+
+#[test]
 fn spells_written_pitch_and_key_for_a_transposing_instrument() {
     // Concert Bb3 (tpc 12) is written C4 (tpc2 14) in concert key Bb major.
     let voice = format!(

@@ -44,6 +44,8 @@ pub enum Fact {
     Voices,
     /// Which note each tie connects to.
     TieEndpoints,
+    Slurs,
+    Articulations,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -131,6 +133,8 @@ pub struct Part {
     pub glissandi: Vec<Glissando>,
     #[serde(default)]
     pub ties: Vec<Tie>,
+    #[serde(default)]
+    pub slurs: Vec<Slur>,
 }
 
 /// Concert pitch minus written pitch.
@@ -348,6 +352,10 @@ pub struct Note {
     /// Chromatic sounding pitch as an integer MIDI note number.
     pub sounding_midi: Option<i16>,
     pub tied: bool,
+    /// Tenuto, staccato, staccatissimo, or portato distinguishes a repeated
+    /// attack under a slur from a tie.
+    #[serde(default)]
+    pub detached: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -391,6 +399,14 @@ pub struct Tie {
     pub end_midi: Option<i16>,
     pub start_written: Option<Pitch>,
     pub end_written: Option<Pitch>,
+    pub location: SourceLocation,
+    pub target: SourceLocation,
+}
+
+/// A slur between events, including all intervening events in its voice.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Slur {
     pub location: SourceLocation,
     pub target: SourceLocation,
 }

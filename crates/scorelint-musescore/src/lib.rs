@@ -483,5 +483,6 @@ fn merge(
         measures,
         glissandi: Vec::new(),
         ties: Vec::new(),
+        slurs: Vec::new(),
     }
 }

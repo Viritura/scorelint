@@ -283,6 +283,7 @@ impl Builder<'_, '_, '_> {
                             written,
                             sounding_midi: Some(midi),
                             tied,
+                            detached: false,
                         });
                     }
                 }
@@ -524,6 +525,8 @@ pub(crate) fn build(
         (Fact::Beams, "Dorico beams automatically; beam groups are not evaluated"),
         (Fact::Ties, "Dorico stores tied notes as one event; only ties across barlines are known"),
         (Fact::TieEndpoints, "Dorico derives ties from note lengths, so their endpoints always match"),
+        (Fact::Slurs, "Dorico slurs are not yet read"),
+        (Fact::Articulations, "Dorico articulation marks are not yet read"),
     ] {
         builder.limits.add(fact, message, location.clone());
     }
@@ -553,6 +556,7 @@ pub(crate) fn build(
             measures,
             glissandi: Vec::new(),
             ties: Vec::new(),
+            slurs: Vec::new(),
         },
         notes,
         glissandi,

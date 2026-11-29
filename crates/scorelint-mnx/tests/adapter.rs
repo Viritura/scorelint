@@ -3,6 +3,58 @@ use scorelint_core::pitch::{Pitch, Step};
 use scorelint_core::Time;
 
 #[test]
+fn repeated_string_slurs_need_tenuto_and_unresolved_targets_are_reported() {
+    for marking in ["", "tenuto", "staccato", "staccatissimo"] {
+        let markings = if marking.is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::json!({marking: {}})
+        };
+        let source = serde_json::json!({
+            "mnx": {"version": 1},
+            "global": {"measures": [{"time": {"count": 4, "unit": 4}}]},
+            "parts": [{"id": "p", "name": "Violin", "measures": [{"sequences": [{
+                "content": [
+                    {"id": "a", "duration": {"base": "quarter"}, "notes": [{"pitch": {"step": "C", "octave": 4}}],
+                     "slurs": [{"target": "b"}], "markings": markings},
+                    {"id": "b", "duration": {"base": "quarter"}, "notes": [{"pitch": {"step": "C", "octave": 4}}],
+                     "markings": markings}
+                ]
+            }]}]}]
+        });
+        let parsed = scorelint_mnx::parse(&source.to_string()).unwrap();
+        assert_eq!(parsed.parts[0].slurs.len(), 1);
+        let report = scorelint_rules::analyze(&parsed, &Default::default()).unwrap();
+        let findings: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.rule_id == "strings/slur-tenuto")
+            .collect();
+        assert_eq!(findings.len(), usize::from(marking.is_empty()));
+        if let Some(finding) = findings.first() {
+            assert_eq!(
+                finding.location.selector,
+                "/parts/0/measures/0/sequences/0/content/0"
+            );
+        }
+        let mut missing = source;
+        missing["parts"][0]["measures"][0]["sequences"][0]["content"][0]["slurs"][0]["target"] =
+            serde_json::json!("missing");
+        let parsed = scorelint_mnx::parse(&missing.to_string()).unwrap();
+        assert!(parsed
+            .limitations
+            .iter()
+            .any(|limit| limit.fact == Fact::Slurs));
+        let report = scorelint_rules::analyze(&parsed, &Default::default()).unwrap();
+        assert!(report
+            .coverage
+            .iter()
+            .any(|c| c.rule_id == "strings/slur-tenuto"
+                && c.status == scorelint_core::CoverageStatus::NotChecked));
+    }
+}
+
+#[test]
 fn voice_checks_use_per_staff_sequence_order_only_when_requested() {
     let input = r#"{
       "mnx":{"version":1},

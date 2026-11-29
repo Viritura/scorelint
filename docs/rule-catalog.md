@@ -91,6 +91,7 @@ Unmapped instruments, reductions, choir parts, and patch names can be intentiona
 
 | Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
+| `strings/slur-tenuto` | Suggest tenuto on adjacent repeated written pitches under a bowed-string slur so separate attacks cannot be mistaken for a tie; allow existing separating articulations and exempt tied notes | INST, SPELL, SLUR, ARTIC, TIE | suggestion | prototype; MNX, MusicXML, and MuseScore; warning by default |
 | `strings/playability` | Explore stops, harmonics, and open strings under explicit tuning and technique assumptions; do not require divisi or assume a player's division choices | INST, PITCH, TECH, TUNING | optional analysis | stop-check prototype; wider analysis deferred |
 
 ## Woodwinds and brass

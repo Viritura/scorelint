@@ -1,13 +1,13 @@
-//! Note-anchored spanners: ties mark notes, and glissandi pair endpoints.
+//! Note- and chord-anchored spanners: ties, glissandi, and slurs.
 //!
-//! MuseScore writes each note spanner endpoint with a location relative to the
-//! note that holds it. Endpoints are resolved once the whole score is read,
+//! MuseScore writes each spanner endpoint with a location relative to the
+//! note or chord that holds it. Endpoints are resolved once the whole score is read,
 //! because a glissando may end on a staff that is written earlier.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use roxmltree::Node;
-use scorelint_core::model::{Fact, Glissando, Limitation, Part, SourceLocation, Tie};
+use scorelint_core::model::{Fact, Glissando, Limitation, Part, Slur, SourceLocation, Tie};
 use scorelint_core::pitch::Pitch;
 use scorelint_core::Time;
 
@@ -59,6 +59,10 @@ pub(crate) struct Spanners {
     ends: BTreeMap<Anchor, (i16, SourceLocation)>,
     tie_starts: Vec<(usize, TieNote, Anchor)>,
     tie_ends: BTreeMap<Anchor, TieNote>,
+    events: BTreeMap<Anchor, (usize, SourceLocation)>,
+    ambiguous_events: BTreeSet<Anchor>,
+    slur_starts: Vec<(usize, SourceLocation, Anchor)>,
+    slur_ends: Vec<(Anchor, SourceLocation)>,
     limitations: Vec<Limitation>,
 }
 
@@ -81,6 +85,40 @@ fn limit_fact(
 }
 
 impl Spanners {
+    pub(crate) fn event(
+        &mut self,
+        chord: Node<'_, '_>,
+        part: usize,
+        anchor: Anchor,
+        location: &SourceLocation,
+    ) -> Result<()> {
+        if self
+            .events
+            .insert(anchor.clone(), (part, location.clone()))
+            .is_some()
+        {
+            self.ambiguous_events.insert(anchor.clone());
+            limit_fact(
+                &mut self.limitations,
+                Fact::Slurs,
+                "Several chords share a slur anchor and cannot be paired",
+                location.clone(),
+            );
+        }
+        for spanner in
+            children(chord, "Spanner").filter(|node| node.attribute("type") == Some("Slur"))
+        {
+            if let Some(next) = child(spanner, "next").and_then(|n| child(n, "location")) {
+                self.slur_starts
+                    .push((part, location.clone(), anchor.relative(next)?));
+            }
+            if child(spanner, "prev").is_some() {
+                self.slur_ends.push((anchor.clone(), location.clone()));
+            }
+        }
+        Ok(())
+    }
+
     /// Record the spanners on one note and report whether it carries a tie.
     /// `midi` includes any ottava; `tie_note` is the note's sounding and
     /// written pitch, each None when uncertain.
@@ -139,6 +177,38 @@ impl Spanners {
     }
 
     pub(crate) fn resolve(mut self, parts: &mut [Part]) -> Vec<Limitation> {
+        for (anchor, location) in &self.slur_ends {
+            if !self
+                .slur_starts
+                .iter()
+                .any(|(_, _, target)| target == anchor)
+            {
+                limit_fact(
+                    &mut self.limitations,
+                    Fact::Slurs,
+                    "A slur end has no matching start",
+                    location.clone(),
+                );
+            }
+        }
+        for (part, location, anchor) in self.slur_starts {
+            match self.events.get(&anchor) {
+                Some((target_part, target))
+                    if *target_part == part && !self.ambiguous_events.contains(&anchor) =>
+                {
+                    parts[part].slurs.push(Slur {
+                        location,
+                        target: target.clone(),
+                    });
+                }
+                _ => limit_fact(
+                    &mut self.limitations,
+                    Fact::Slurs,
+                    "A slur end could not be located in its part",
+                    location,
+                ),
+            }
+        }
         for (part, (start_midi, start_written, location), target) in self.tie_starts {
             match self.tie_ends.remove(&target) {
                 Some((end_midi, end_written, target)) => parts[part].ties.push(Tie {

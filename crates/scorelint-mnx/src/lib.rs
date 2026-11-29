@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use scorelint_core::instrument::infer_instrument;
 use scorelint_core::model::{
     BeamGroup, ClefChange, Event, EventKind, Fact, Glissando, Instrument, InstrumentSource,
-    Limitation, Measure, Meter, Part, Score, SourceLocation, Tie,
+    Limitation, Measure, Meter, Part, Score, Slur, SourceLocation, Tie,
 };
 use scorelint_core::Time;
 use serde_json::Value;
@@ -469,6 +469,25 @@ fn resolve(part: &mut Part, pending: &mut Pending, beams: Vec<PendingBeam>) -> R
             );
         }
     }
+    for slur in std::mem::take(&mut pending.slurs) {
+        let target = part
+            .measures
+            .iter()
+            .flat_map(|measure| &measure.events)
+            .find(|event| event.id.as_deref() == Some(&slur.target_id));
+        if let Some(target) = target {
+            part.slurs.push(Slur {
+                location: slur.location,
+                target: target.location.clone(),
+            });
+        } else {
+            pending.limit(
+                Fact::Slurs,
+                format!("Slur target {:?} was not found", slur.target_id),
+                slur.location,
+            );
+        }
+    }
     for beam in beams {
         let members: Option<Vec<_>> = beam.ids.iter().map(|id| events.get(id)).collect();
         let Some(members) = members else {
@@ -573,6 +592,7 @@ fn parse_part(
         measures: Vec::new(),
         glissandi: Vec::new(),
         ties: Vec::new(),
+        slurs: Vec::new(),
     };
     let mut pending_beams = Vec::new();
     for (measure_index, (raw_measure, global)) in raw_measures.iter().zip(globals).enumerate() {
@@ -628,6 +648,8 @@ fn parse_part(
                 Fact::WrittenPitch,
                 Fact::Ties,
                 Fact::TieEndpoints,
+                Fact::Slurs,
+                Fact::Articulations,
                 Fact::Beams,
                 Fact::Glissandi,
                 Fact::Voices,
@@ -798,6 +820,8 @@ pub fn parse(input: &str) -> Result<Score> {
             Fact::Rhythm,
             Fact::Ties,
             Fact::TieEndpoints,
+            Fact::Slurs,
+            Fact::Articulations,
             Fact::Clef,
             Fact::Beams,
             Fact::Glissandi,

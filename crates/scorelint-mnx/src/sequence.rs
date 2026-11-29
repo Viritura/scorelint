@@ -63,11 +63,17 @@ pub struct PendingTie {
     pub target_id: String,
 }
 
+pub struct PendingSlur {
+    pub location: SourceLocation,
+    pub target_id: String,
+}
+
 #[derive(Default)]
 pub struct Pending {
     pub tie_targets: BTreeSet<String>,
     pub ties: Vec<PendingTie>,
     pub glissandi: Vec<PendingGliss>,
+    pub slurs: Vec<PendingSlur>,
     pub limitations: Vec<Limitation>,
 }
 
@@ -179,6 +185,7 @@ fn note(
         written,
         sounding_midi: Some(sounding.midi()),
         tied,
+        detached: false,
     })
 }
 
@@ -266,6 +273,41 @@ fn event(
                     target_id: target.to_owned(),
                 });
             }
+        }
+    }
+    if let Some(slurs) = value.get("slurs") {
+        for (index, slur) in array(slurs, &format!("{path}/slurs"))?.iter().enumerate() {
+            let slur_path = format!("{path}/slurs/{index}");
+            object(slur, &slur_path)?;
+            if slur.get("startNote").is_some() || slur.get("endNote").is_some() {
+                pending.limit(
+                    Fact::Slurs,
+                    "Note-specific MNX slur endpoints are not checked",
+                    location.clone(),
+                );
+                continue;
+            }
+            let target = string(
+                required(slur, "target", &slur_path)?,
+                &format!("{slur_path}/target"),
+            )?;
+            pending.slurs.push(PendingSlur {
+                location: location.clone(),
+                target_id: target.to_owned(),
+            });
+        }
+    }
+    if let Some(markings) = value.get("markings") {
+        object(markings, &format!("{path}/markings"))?;
+        let mut detached = false;
+        for name in ["tenuto", "staccato", "staccatissimo"] {
+            if let Some(mark) = markings.get(name) {
+                object(mark, &format!("{path}/markings/{name}"))?;
+                detached = true;
+            }
+        }
+        for note in &mut notes {
+            note.detached = detached;
         }
     }
     let sequence_order = (event_staff == ctx.staff
@@ -407,6 +449,8 @@ pub fn content(
                     Fact::WrittenPitch,
                     Fact::Ties,
                     Fact::TieEndpoints,
+                    Fact::Slurs,
+                    Fact::Articulations,
                     Fact::Beams,
                     Fact::Glissandi,
                     Fact::Voices,

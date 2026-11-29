@@ -26,6 +26,7 @@ pub fn part(id: &str, measures: Vec<Measure>) -> Part {
         measures,
         glissandi: Vec::new(),
         ties: Vec::new(),
+        slurs: Vec::new(),
     };
     for measure in &mut part.measures {
         for event in &mut measure.events {
@@ -86,6 +87,7 @@ pub fn event(selector: &str, voice: &str, start: Time, duration: Time, pitches: 
                 written: Some(*pitch),
                 sounding_midi: Some(pitch.midi()),
                 tied: false,
+                detached: false,
             })
             .collect(),
     }

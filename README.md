@@ -131,6 +131,7 @@ Warnings and informational findings alone do not fail a command.
 | `orchestral/clef` | warning | `instruments`, `clefs` | Clef policy per instrument from the preset. Each clef can be `off` (accepted) or carry its own level, such as viola bass clef as an error. |
 | `orchestral/range` | info | | Approximate sounding ranges for the strings and tenor trombone. |
 | `orchestral/string-stops` | off | | Simplified adjacent-string assignment and hand-span model for simultaneous stops. |
+| `strings/slur-tenuto` | warning | | Adjacent repeated written pitches under a bowed-string slur without tenuto or other separating articulation marks, which may look like a tie. |
 | `orchestral/trombone-glissando` | off | | Approximate single-partial slide paths for tenor trombone, optionally including F attachment. |
 | `instrument/transposition` | warning | `instruments` | Part transpositions that differ from the preset's transpositions for the instrument. |
 | `instrument/transposed-key` | warning | | Displayed key signatures that do not match the concert key transposed for the part, such as concert keys left on clarinet, horn, or trumpet staves. MuseScore concert-pitch scores use saved part excerpts when available; unmatched or incomplete written keys are reported as not checked. |
@@ -151,6 +152,18 @@ other checks partial. Melodic spelling passages follow one voice on one staff
 and continue across a barline when the voice is continuous. `rhythm/tie-pitch`
 is not checked for MusicXML or Dorico, which pair ties by pitch. A `--strict`
 run also fails for an unmatched ignore.
+
+`strings/slur-tenuto` checks violin, viola, cello, and double bass, including
+instrument overrides. It suggests tenuto marks on repeated notes under a slur
+to show separate bow impulses. Tenuto, staccato, staccatissimo, and portato
+marks already distinguish the attacks, and tied notes are exempt. Only
+adjacent single notes with identical written pitch in one voice on one staff
+are checked, including across a known barline. Matching slur endpoints alone
+are not enough if intervening notes differ. Chords, grace notes, uncertain
+continuity, and unavailable pitches make coverage incomplete. MNX, MusicXML,
+and MuseScore supply slurs and articulations; Dorico does not yet, so this
+rule is not checked there. Disable it globally or per part with
+`"strings/slur-tenuto": "off"` when a different bowing convention is intended.
 
 MuseScore records voice order. MNX sequences represent voices, but MNX voice
 names are opaque and do not specify which voice is primary. For scores that

@@ -99,6 +99,27 @@ coverage.
 
 ## Notation
 
+### `strings/slur-tenuto` (suggestion, warning)
+
+- **Finding:** consecutive C4 quarter notes under a violin slur with no
+  articulation strokes may look like a tie. Suggest tenuto on the repeated
+  notes to show separate bow impulses.
+- **Non-finding:** both notes carry tenuto, staccato, staccatissimo, or
+  portato; the notes are tied; the pitches differ; or the part is not violin,
+  viola, cello, or double bass. C4-D4-C4 under one slur is not a repeated pair.
+- **Unavailable:** Dorico slurs and articulations are not read. Unknown
+  instruments or pitches, unresolved endpoints, chords, grace notes,
+  cross-staff/voice slurs, and uncertain rhythmic continuity cannot establish
+  this pattern. Coverage reports those limitations instead of guessing.
+
+MNX, MusicXML, and MuseScore supply the facts. Pairs follow one voice on one
+staff and can cross a known barline. A warning points to a note missing its
+mark and includes the pair and slur endpoints as related locations. Duplicate
+or nested slurs do not duplicate a finding for the same pair. The suggested
+change is advisory, not an automatic edit or a claim about intended bowing.
+There are no rule options; set the level to `off` globally or per part when
+another convention is intended.
+
 ### `rhythm/strong-boundary` and `rhythm/beam-boundary` (suggestion, info)
 
 - **Finding:** a half note starting on the second eighth of 6/8; a beam

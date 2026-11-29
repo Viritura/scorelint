@@ -3,6 +3,60 @@ use scorelint_core::pitch::{Pitch, Step};
 use scorelint_core::Time;
 
 #[test]
+fn repeated_string_slurs_and_articulations_are_read_across_barlines() {
+    for marking in ["", "<tenuto/>", "<staccato/>", "<detached-legato/>"] {
+        let source = format!(
+            r#"<score-partwise version="4.0">
+          <part-list><score-part id="p"><part-name>Cello</part-name></score-part></part-list>
+          <part id="p">
+            <measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+              <note><rest/><duration>3</duration><type>half</type><dot/></note>
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+                <notations><slur type="start" number="1"/><articulations>{marking}</articulations></notations></note>
+            </measure>
+            <measure number="2">
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+                <notations><slur type="stop" number="1"/><articulations>{marking}</articulations></notations></note>
+            </measure>
+          </part>
+        </score-partwise>"#
+        );
+        let parsed = scorelint_musicxml::parse(&source).unwrap();
+        assert_eq!(parsed.parts[0].slurs.len(), 1);
+        let report = scorelint_rules::analyze(&parsed, &Default::default()).unwrap();
+        let findings: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.rule_id == "strings/slur-tenuto")
+            .collect();
+        assert_eq!(findings.len(), usize::from(marking.is_empty()));
+        if let Some(finding) = findings.first() {
+            assert_eq!(
+                finding.location.selector,
+                "/score-partwise/part[1]/measure[1]/note[2]"
+            );
+            assert!(finding.location.line.is_some());
+        }
+        let unclosed = source.replace(r#"<slur type="stop" number="1"/>"#, "");
+        let parsed = scorelint_musicxml::parse(&unclosed).unwrap();
+        assert!(parsed
+            .limitations
+            .iter()
+            .any(|limit| limit.fact == Fact::Slurs));
+        let overlapping = source.replace(
+            r#"<slur type="start" number="1"/>"#,
+            r#"<slur type="start" number="1"/><slur type="start" number="1"/>"#,
+        );
+        let parsed = scorelint_musicxml::parse(&overlapping).unwrap();
+        assert!(parsed.parts[0].slurs.is_empty());
+        assert!(parsed
+            .limitations
+            .iter()
+            .any(|limit| limit.fact == Fact::Slurs && limit.message.contains("Overlapping")));
+    }
+}
+
+#[test]
 fn handles_written_pitch_transposition_chords_and_multiple_voices() {
     let input = r#"<?xml version="1.0"?>
     <!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
