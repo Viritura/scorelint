@@ -9,19 +9,37 @@ MuseScore validator.
 
 ## Try the demo
 
-Requirements: Rust and Cargo 1.85 or newer. From this repository:
+Install the CLI with npm (requires Node.js 18 or newer):
 
 ```sh
-cargo run -p scorelint-cli -- fixtures/orchestral-demo.mnx
-cargo run -p scorelint-cli -- fixtures/orchestral-demo.musicxml
-cargo run -p scorelint-cli -- fixtures/orchestral-demo.mscx
-cargo run -p scorelint-cli -- --verbose fixtures/orchestral-demo.mnx
-cargo run -p scorelint-cli -- --format json fixtures/orchestral-demo.mnx
-cargo run -p scorelint-cli -- --format sarif fixtures/orchestral-demo.musicxml
+npm install -g @viritura/scorelint
 ```
 
-The three demo scores contain the same deliberate issues and produce
-the same 12 findings with the default `orchestra` preset. They include viola
+The package supports Windows, macOS, and glibc-based Linux on x64 and ARM64.
+Linux binaries are built on Ubuntu 22.04; Alpine Linux is not supported.
+
+Download and run the demo (use `curl.exe` instead of `curl` in Windows
+PowerShell):
+
+```sh
+curl -fL -o orchestral-demo.mnx https://raw.githubusercontent.com/Viritura/scorelint/main/fixtures/orchestral-demo.mnx
+scorelint orchestral-demo.mnx
+```
+
+For more detail or machine-readable output:
+
+```sh
+scorelint --verbose orchestral-demo.mnx
+scorelint --format json orchestral-demo.mnx
+scorelint --format sarif orchestral-demo.mnx
+```
+
+The demo is also available in
+[MusicXML](https://raw.githubusercontent.com/Viritura/scorelint/main/fixtures/orchestral-demo.musicxml)
+and [MuseScore](https://raw.githubusercontent.com/Viritura/scorelint/main/fixtures/orchestral-demo.mscx).
+All three contain the same deliberate issues and produce the same 12 findings
+with the default `orchestra` preset. The CLI exits with status 1 because the
+demo includes an error. The findings include viola
 bass clef (an error), cello alto clef, double bass tenor clef, a range warning,
 a rest and beam crossing the middle of a bar, ascending and descending
 chromatic spellings, the F-natural/F-sharp versus E-sharp case, and an
@@ -30,12 +48,7 @@ questionable trombone glissando; those two rules are off by default and report
 them once enabled. These examples demonstrate heuristics, not universal
 prohibitions.
 
-Install the CLI locally with `cargo install --path crates/scorelint-cli --locked`.
-Once published, the npm release can be installed with
-`npm install -g @viritura/scorelint` on Windows, macOS, and glibc-based Linux
-on x64 and ARM64. Linux binaries are built on Ubuntu 22.04; Alpine Linux is not
-supported. The npm launcher requires Node.js 18 or newer. A separate
-`@viritura/scorelint-wasm` package exposes the MNX,
+A separate `@viritura/scorelint-wasm` package exposes the MNX,
 MusicXML, and MuseScore readers to Node.js and browsers; Dorico and external
 plugins are unavailable in WebAssembly.
 
@@ -66,7 +79,7 @@ them in a current MuseScore, which owns the migration of its own formats.
 step:
 
 ```sh
-cargo run -p scorelint-cli -- "project.dorico"
+scorelint "project.dorico"
 ```
 
 Dorico's `score.dtn` format is undocumented. For interoperability, this reader
@@ -314,7 +327,7 @@ resulting executable on `PATH`, then run:
 
 ```sh
 cargo build -p scorelint-example-plugin
-cargo run -p scorelint-cli -- --allow-plugins --config fixtures/plugin.scorelint.json fixtures/orchestral-demo.mnx
+scorelint --allow-plugins --config fixtures/plugin.scorelint.json fixtures/orchestral-demo.mnx
 ```
 
 **External rules are unsandboxed programs.** They can read files, access the
@@ -345,8 +358,9 @@ wasm-bindgen target/wasm32-unknown-unknown/debug/scorelint_wasm.wasm --target we
 ```
 
 For a Node smoke test, generate with `--target nodejs --out-dir target/wasm-node`
-instead and run `node scripts/wasm-smoke.cjs`. The repository does not yet
-publish a prebuilt WASM package or include a Viritura panel. See the
+instead and run `node scripts/wasm-smoke.cjs`. Prebuilt bindings are available
+in `@viritura/scorelint-wasm`; the repository does not yet include a Viritura
+panel. See the
 [review UX design](docs/review-ux.md).
 
 ## Limits
@@ -383,6 +397,10 @@ finding may be intentional. Suggestions are semantic previews, not validated
 source patches or automatic fixes.
 
 ## Development
+
+Building from the repository requires Rust and Cargo 1.85 or newer. To install
+the CLI from a local checkout, run
+`cargo install --path crates/scorelint-cli --locked`.
 
 ```sh
 cargo fmt --all -- --check
