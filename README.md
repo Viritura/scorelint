@@ -149,6 +149,7 @@ Warnings and informational findings alone do not fail a command.
 | `spelling/chromatic-direction` | info | `minLength` | Ascending-sharp and descending-flat advice for chromatic runs of at least `minLength` notes (default 4), tempered by the written key. |
 | `spelling/accidental-churn` | info | | Adjacent accidental changes on one letter where another spelling fits the key signature. |
 | `voice/secondary-without-primary` | info | `minMeasures`, `assumeMnxSequenceOrder` | A secondary voice holding notes while voice 1 is empty for `minMeasures` consecutive measures (default 2). |
+| `voice/empty-voice` | info | | A voice containing only space beside notes on the same staff; some notation applications may still count it during multi-voice layout. |
 | `voice/stray-rest` | info | `assumeMnxSequenceOrder`, `duplicateRests` | Visible rests in a secondary voice that has no notes in the measure, rest-only voices of unrecorded visibility beside notes on the same staff, and secondary-voice rests that duplicate a visible rest in another voice at the same position and duration (`duplicateRests`, default true). |
 
 `checked`, `partial`, `notChecked`, and `disabled` are reported per rule.
@@ -162,11 +163,15 @@ run also fails for an unmatched ignore.
 
 MuseScore records voice order. MNX sequences represent voices, but MNX voice
 names are opaque and do not specify which voice is primary. For scores that
-use Viritura's per-staff sequence order, opt in separately for either voice
-rule with `"options": { "assumeMnxSequenceOrder": true }`. The first present
+use Viritura's per-staff sequence order, opt in for
+`voice/secondary-without-primary` and the ordered checks in `voice/stray-rest`
+with `"options": { "assumeMnxSequenceOrder": true }`. The first present
 sequence on each staff is treated as voice 1. Coverage remains partial because
 omitted or reordered sequences cannot establish the original voice order.
 Parts with cross-staff events cannot currently use this sequence-order check.
+`voice/empty-voice` does not need voice order: it reports a voice containing
+only `space` events in a measure when another voice on the same staff has
+notes. It does not report a voice that also contains notes or rests.
 MNX does not record whether a rest is actually rendered. Without voice order,
 `voice/stray-rest` still reports a sequence of only rests that shares a staff
 with a sequence of notes, because the extra voice can fix the notes' stem

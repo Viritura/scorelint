@@ -22,7 +22,7 @@ pub use spelling::{ChromaticRule, ChurnRule, MelodicIntervalRule};
 pub use stops::StringStopsRule;
 pub use ties::TiePitchRule;
 pub use trombone::TromboneGlissRule;
-pub use voices::{SecondaryWithoutPrimaryRule, StrayRestRule};
+pub use voices::{EmptyVoiceRule, SecondaryWithoutPrimaryRule, StrayRestRule};
 
 /// The default rule pack, in diagnostic reporting order.
 pub fn builtin_rules() -> Vec<Box<dyn Rule>> {
@@ -40,6 +40,7 @@ pub fn builtin_rules() -> Vec<Box<dyn Rule>> {
         Box::new(ChurnRule),
         Box::new(MelodicIntervalRule),
         Box::new(SecondaryWithoutPrimaryRule),
+        Box::new(EmptyVoiceRule),
         Box::new(StrayRestRule),
     ]
 }

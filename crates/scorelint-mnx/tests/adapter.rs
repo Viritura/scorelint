@@ -3,6 +3,34 @@ use scorelint_core::pitch::{Pitch, Step};
 use scorelint_core::Time;
 
 #[test]
+fn empty_voice_rule_reports_space_only_mnx_sequence_beside_notes() {
+    let input = r#"{
+      "mnx":{"version":1},
+      "global":{"measures":[{"time":{"count":4,"unit":4}}]},
+      "parts":[{"id":"p","measures":[{"sequences":[
+        {"content":[{"duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]},
+        {"content":[{"type":"space","duration":[1,1]}]}
+      ]}]}]
+    }"#;
+    let score = scorelint_mnx::parse(input).unwrap();
+    let report = scorelint_rules::analyze(&score, &Default::default()).unwrap();
+    let findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.rule_id == "voice/empty-voice")
+        .collect();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(
+        findings[0].location.selector,
+        "/parts/0/measures/0/sequences/1/content/0"
+    );
+    assert!(report.coverage.iter().any(|entry| {
+        entry.rule_id == "voice/empty-voice"
+            && entry.status == scorelint_core::CoverageStatus::Checked
+    }));
+}
+
+#[test]
 fn voice_checks_use_per_staff_sequence_order_only_when_requested() {
     let input = r#"{
       "mnx":{"version":1},
