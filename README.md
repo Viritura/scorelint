@@ -59,6 +59,14 @@ included only when it has a MusicXML root. No file is modified. An `.mxl` is
 read through its `META-INF/container.xml`, which names the score.
 Score-timewise MusicXML is not supported.
 
+`--rule` runs only the named rules, given as repeated flags or one
+comma-separated list, for example
+`scorelint --rule orchestral/clef,orchestral/range score.mnx`. External rules
+are selected by their plugin ID. The whole configuration is still validated,
+while settings, ignores, and plugins for other rules are skipped. Selection
+does not override levels, so a rule configured `off` stays disabled. An unknown
+rule ID is an error.
+
 The exit status is 0 when no finding is an error, 1 when one is (or, with
 `--strict`, when a check is incomplete), and 2 when a score or configuration
 cannot be read. A score that cannot be read is reported on standard error, and
