@@ -1,0 +1,131 @@
+name: Build npm packages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish packages using npm trusted publishing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            platform: win32-x64
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            platform: win32-arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: darwin-x64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            platform: darwin-arm64
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+      - name: Build native CLI
+        run: cargo build --release --locked -p scorelint-cli --target ${{ matrix.target }}
+      - name: Pack and test
+        shell: bash
+        run: |
+          version=$(node -p "require('./npm/scorelint/package.json').version")
+          mkdir -p "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/smoke"
+          node scripts/build-npm.cjs platform "$RUNNER_TEMP/platform" "${{ matrix.target }}"
+          node scripts/build-npm.cjs cli "$RUNNER_TEMP/cli"
+          npm pack "$RUNNER_TEMP/platform" --pack-destination "$RUNNER_TEMP/artifacts"
+          npm pack "$RUNNER_TEMP/cli" --pack-destination "$RUNNER_TEMP/artifacts"
+          npm install --prefix "$RUNNER_TEMP/smoke" --offline --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/artifacts/viritura-scorelint-${{ matrix.platform }}-$version.tgz" "$RUNNER_TEMP/artifacts/viritura-scorelint-$version.tgz"
+          node scripts/smoke-npm.cjs cli "$RUNNER_TEMP/smoke"
+          rm "$RUNNER_TEMP/artifacts/viritura-scorelint-$version.tgz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-${{ matrix.platform }}
+          path: ${{ runner.temp }}/artifacts/*.tgz
+          if-no-files-found: error
+
+  wasm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: cargo build --release --locked -p scorelint-wasm --target wasm32-unknown-unknown
+      - name: Pack and test
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/smoke"
+          node scripts/build-npm.cjs cli "$RUNNER_TEMP/cli"
+          node scripts/build-npm.cjs wasm "$RUNNER_TEMP/wasm"
+          npm pack "$RUNNER_TEMP/cli" --pack-destination "$RUNNER_TEMP/artifacts"
+          npm pack "$RUNNER_TEMP/wasm" --pack-destination "$RUNNER_TEMP/artifacts"
+          npm install --prefix "$RUNNER_TEMP/smoke" --offline --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/artifacts/"viritura-scorelint-wasm-*.tgz
+          node scripts/smoke-npm.cjs wasm "$RUNNER_TEMP/smoke"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-cli-wasm
+          path: ${{ runner.temp }}/artifacts/*.tgz
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: [native, wasm]
+    runs-on: ubuntu-24.04
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: npm-*
+          path: artifacts
+          merge-multiple: true
+      - name: Publish platform packages, then CLI and WASM
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cli=(artifacts/viritura-scorelint-[0-9]*.tgz)
+          test "${#cli[@]}" -eq 1
+          version="${cli[0]#artifacts/viritura-scorelint-}"
+          version="${version%.tgz}"
+          platforms=(darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-arm64 win32-x64)
+          for platform in "${platforms[@]}"; do
+            test -f "artifacts/viritura-scorelint-$platform-$version.tgz"
+          done
+          test -f "artifacts/viritura-scorelint-wasm-$version.tgz"
+          for platform in "${platforms[@]}"; do
+            npm publish "artifacts/viritura-scorelint-$platform-$version.tgz" --access public
+          done
+          npm publish "${cli[0]}" --access public
+          npm publish "artifacts/viritura-scorelint-wasm-$version.tgz" --access public

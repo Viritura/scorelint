@@ -1,0 +1,36 @@
+{
+  "name": "@viritura/scorelint-wasm",
+  "version": "0.1.0",
+  "description": "WebAssembly bindings for Scorelint",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Viritura/scorelint.git"
+  },
+  "main": "./node/scorelint_wasm.js",
+  "types": "./node/scorelint_wasm.d.ts",
+  "exports": {
+    ".": {
+      "browser": {
+        "types": "./web/scorelint_wasm.d.ts",
+        "default": "./web/scorelint_wasm.js"
+      },
+      "node": {
+        "types": "./node/scorelint_wasm.d.ts",
+        "require": "./node/scorelint_wasm.js",
+        "import": "./node/index.mjs"
+      },
+      "default": "./web/scorelint_wasm.js"
+    },
+    "./scorelint_wasm_bg.wasm": "./web/scorelint_wasm_bg.wasm"
+  },
+  "files": [
+    "node",
+    "web",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

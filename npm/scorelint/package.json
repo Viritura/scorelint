@@ -1,0 +1,32 @@
+{
+  "name": "@viritura/scorelint",
+  "version": "0.1.0",
+  "description": "Linter for orchestral and engraving conventions",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Viritura/scorelint.git"
+  },
+  "bin": {
+    "scorelint": "bin/scorelint.cjs"
+  },
+  "files": [
+    "bin",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@viritura/scorelint-darwin-arm64": "0.1.0",
+    "@viritura/scorelint-darwin-x64": "0.1.0",
+    "@viritura/scorelint-linux-arm64": "0.1.0",
+    "@viritura/scorelint-linux-x64": "0.1.0",
+    "@viritura/scorelint-win32-arm64": "0.1.0",
+    "@viritura/scorelint-win32-x64": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

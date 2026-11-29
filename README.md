@@ -31,6 +31,14 @@ them once enabled. These examples demonstrate heuristics, not universal
 prohibitions.
 
 Install the CLI locally with `cargo install --path crates/scorelint-cli --locked`.
+Once published, the npm release can be installed with
+`npm install -g @viritura/scorelint` on Windows, macOS, and glibc-based Linux
+on x64 and ARM64. Linux binaries are built on Ubuntu 22.04; Alpine Linux is not
+supported. The npm launcher requires Node.js 18 or newer. A separate
+`@viritura/scorelint-wasm` package exposes the MNX,
+MusicXML, and MuseScore readers to Node.js and browsers; Dorico and external
+plugins are unavailable in WebAssembly.
+
 Pass one or more `.mnx`, `.musicxml`, uncompressed `.xml`, compressed `.mxl`,
 `.mscx`, `.mscz`, or `.dorico` files to `scorelint`, or directories, which are
 searched recursively. Hidden entries are skipped, and a plain `.xml` file is
