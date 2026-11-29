@@ -15,10 +15,22 @@ if (!["cli", "wasm"].includes(kind) || !installDir) {
 const installedRequire = createRequire(path.join(path.resolve(installDir), "package.json"));
 const root = path.resolve(__dirname, "..");
 
+function checkNotices(packageDir) {
+  assert.equal(
+    fs.readFileSync(path.join(packageDir, "THIRD_PARTY_NOTICES.txt"), "utf8"),
+    fs.readFileSync(path.join(root, "THIRD_PARTY_NOTICES.txt"), "utf8")
+  );
+}
+
 async function main() {
   if (kind === "cli") {
     const manifest = installedRequire.resolve("@viritura/scorelint/package.json");
     const launcher = path.join(path.dirname(manifest), "bin", "scorelint.cjs");
+    checkNotices(path.dirname(manifest));
+    const nativeManifest = installedRequire.resolve(
+      `@viritura/scorelint-${process.platform}-${process.arch}/package.json`
+    );
+    checkNotices(path.dirname(nativeManifest));
     const help = spawnSync(process.execPath, [launcher, "--help"], { encoding: "utf8" });
     assert.equal(help.status, 0, help.stderr);
     assert.match(help.stdout, /Analyze musical content/);
@@ -42,6 +54,7 @@ async function main() {
     assert.ok(JSON.parse(bindings.analyze(score, "mnx", "{}")).findings.length);
     assert.throws(() => bindings.analyzeMxl(new Uint8Array([1, 2, 3]), "{}"), /ZIP/i);
     const entry = installedRequire.resolve("@viritura/scorelint-wasm");
+    checkNotices(path.join(path.dirname(entry), ".."));
     const esm = await import(pathToFileURL(path.join(path.dirname(entry), "index.mjs")));
     assert.ok(JSON.parse(esm.analyze(score, "mnx", "{}")).findings.length);
     const scriptsDir = fs.mkdtempSync(path.join(path.resolve(installDir), "esm-smoke-"));

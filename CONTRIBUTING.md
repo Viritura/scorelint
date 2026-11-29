@@ -36,6 +36,10 @@ bindings. Its artifacts contain six platform packages, the CLI launcher, and
 the WASM package. Keep both npm package versions and the CLI's optional
 dependency versions in sync with the Cargo workspace version. Update the
 workflow's `wasm-bindgen-cli` version when the lockfile version changes.
+Keep `THIRD_PARTY_NOTICES.txt` current when dependencies change. Install
+`cargo-about` 0.9.3, run `cargo fetch --locked`, then run
+`node scripts/third-party-notices.cjs update`. Review any newly introduced
+license or fallback notice before distributing it.
 
 The workflow runs on pull requests and on pushes to main. A manual run defaults
 to building artifacts without publishing. For the initial release, publish the

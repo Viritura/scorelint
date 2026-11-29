@@ -42,6 +42,7 @@ if (version !== wasmVersion || version !== cli.version || version !== wasm.versi
 
 fs.mkdirSync(output, { recursive: true });
 fs.copyFileSync(path.join(root, "LICENSE"), path.join(output, "LICENSE"));
+fs.copyFileSync(path.join(root, "THIRD_PARTY_NOTICES.txt"), path.join(output, "THIRD_PARTY_NOTICES.txt"));
 if (kind === "platform") {
   const [os, cpu] = platforms[triple];
   const binary = os === "win32" ? "scorelint.exe" : "scorelint";
@@ -55,7 +56,7 @@ if (kind === "platform") {
     repository: cli.repository,
     os: [os],
     cpu: [cpu],
-    files: [binary, "LICENSE"],
+    files: [binary, "LICENSE", "THIRD_PARTY_NOTICES.txt"],
     publishConfig: { access: "public" },
   };
   fs.writeFileSync(path.join(output, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);

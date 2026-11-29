@@ -13,6 +13,7 @@
   "files": [
     "bin",
     "LICENSE",
+    "THIRD_PARTY_NOTICES.txt",
     "README.md"
   ],
   "engines": {

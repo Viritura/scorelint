@@ -74,6 +74,9 @@ jobs:
         with:
           node-version: 24
       - run: rustup target add wasm32-unknown-unknown
+      - run: cargo install cargo-about --version 0.9.3 --locked
+      - run: cargo fetch --locked
+      - run: node scripts/third-party-notices.cjs check
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: cargo build --release --locked -p scorelint-wasm --target wasm32-unknown-unknown
       - name: Pack and test
