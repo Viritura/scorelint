@@ -1,7 +1,7 @@
 //! Decoder for Dorico's binary `score.dtn` tree.
 //!
-//! The format is undocumented; this layout was reverse-engineered from
-//! projects saved by Dorico 4 and 6 and is validated strictly so that an
+//! The format is undocumented; this layout was inferred, for interoperability,
+//! from projects saved by Dorico 4 and 6 and is validated strictly so that an
 //! unfamiliar revision fails loudly instead of producing a misleading score.
 //!
 //! Layout: two little-endian `u32` format words (`4`, `1`), a counted table of

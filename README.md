@@ -61,10 +61,12 @@ step:
 cargo run -p scorelint-cli -- "project.dorico"
 ```
 
-Dorico's `score.dtn` format is undocumented. This reader was built by
-reverse engineering projects saved by Dorico 4 to 6, checked against MusicXML
-round trips of the same music. It is read-only and can break with any Dorico
-release. It reads players and instruments, bar and key divisions, notes, grace
+Dorico's `score.dtn` format is undocumented. For interoperability, this reader
+was built by examining project files saved by Dorico 4 to 6 and checking them
+against MusicXML exports of the same music. It contains no Steinberg code, is
+read-only, and can break with any Dorico release. Scorelint is not affiliated
+with or endorsed by Steinberg; Dorico is a trademark of Steinberg Media
+Technologies GmbH. It reads players and instruments, bar and key divisions, notes, grace
 notes, rests, chords, clefs, glissandi, and transposing instruments that move by
 major or perfect intervals.
 

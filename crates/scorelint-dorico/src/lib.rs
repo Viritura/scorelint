@@ -1,10 +1,10 @@
 //! Experimental, read-only reader for Dorico projects (`.dorico`).
 //!
 //! A project is a ZIP archive whose `score.dtn` entry holds the music as an
-//! undocumented binary tree. Its layout and meaning were reverse-engineered
-//! from projects saved by Dorico 4 through 6; the reader validates strictly
-//! and reports what it cannot interpret as limitations. It never writes
-//! projects.
+//! undocumented binary tree. Its layout and meaning were inferred, for
+//! interoperability, from projects saved by Dorico 4 through 6; the reader
+//! validates strictly and reports what it cannot interpret as limitations. It
+//! never writes projects.
 
 mod archive;
 mod bars;
