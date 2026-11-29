@@ -2,14 +2,17 @@ mod configuration;
 mod discovery;
 mod external_rules;
 mod output;
+mod rule_selection;
 
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use scorelint_core::{Confidence, CoverageStatus, Report, Score, Severity};
-use scorelint_rules::analyze;
+use scorelint_core::{
+    analyze_with_rules, Confidence, CoverageStatus, Report, Rule, Score, Severity,
+};
+use scorelint_rules::builtin_rules;
 use serde::Serialize;
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -35,6 +38,10 @@ struct Args {
     /// Ignore score-specific sidecars.
     #[arg(long)]
     no_sidecar: bool,
+    /// Run only these rules, given as repeated flags or a comma-separated list,
+    /// such as `--rule harp/glissando-style,orchestral/range`.
+    #[arg(long = "rule", value_name = "ID", value_delimiter = ',')]
+    rules: Vec<String>,
     /// Execute configured external commands. Only use with trusted configuration.
     #[arg(long)]
     allow_plugins: bool,
@@ -141,7 +148,10 @@ fn lint(path: &std::path::Path, args: &Args) -> Result<Option<FileReport>, Strin
         return Ok(None);
     }
     let config = configuration::load(path, args.config.as_deref(), !args.no_sidecar)?;
-    let mut report = analyze(&score, &config).map_err(|error| error.to_string())?;
+    let (rules, config) = rule_selection::select(builtin_rules(), config, &args.rules)?;
+    let rules: Vec<&dyn Rule> = rules.iter().map(|rule| rule.as_ref()).collect();
+    let mut report =
+        analyze_with_rules(&score, &config, &rules).map_err(|error| error.to_string())?;
     if args.allow_plugins {
         external_rules::run(&score, &config, &mut report)?;
     } else {

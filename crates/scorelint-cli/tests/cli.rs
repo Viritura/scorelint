@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -234,6 +234,68 @@ fn config_layers_change_severity_and_allow_part_exceptions() {
     let invalid = run(&[score_path]);
     assert_eq!(invalid.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("unknown rule"));
+}
+
+#[test]
+fn rule_selection_runs_only_the_named_rules() {
+    let directory = TempDir::new().unwrap();
+    let score = copy_demo(&directory, "piece.mnx");
+    // Settings for unselected rules stay valid but do not apply.
+    fs::write(
+        directory.path().join("scorelint.json"),
+        r#"{"rules":{"orchestral/clef":"error","orchestral/range":"error"}}"#,
+    )
+    .unwrap();
+    let path = score.to_str().unwrap();
+    let rule_ids = |output: &Output, key: &str| -> BTreeSet<String> {
+        parsed(output)["files"][0]["report"][key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["ruleId"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let full = run(&["--format", "json", path]);
+    assert!(rule_ids(&full, "coverage").len() > 2);
+    let listed = run(&[
+        "--format",
+        "json",
+        "--rule",
+        "orchestral/clef,spelling/melodic-interval",
+        path,
+    ]);
+    let repeated = run(&[
+        "--format",
+        "json",
+        "--rule",
+        "orchestral/clef",
+        "--rule",
+        "spelling/melodic-interval",
+        path,
+    ]);
+    assert_eq!(listed.stdout, repeated.stdout);
+    let expected: BTreeSet<String> = ["orchestral/clef", "spelling/melodic-interval"]
+        .map(str::to_owned)
+        .into();
+    assert_eq!(rule_ids(&listed, "coverage"), expected);
+    let findings = rule_ids(&listed, "findings");
+    assert!(findings.contains("orchestral/clef"));
+    assert!(findings.is_subset(&expected));
+    assert_eq!(listed.status.code(), Some(1));
+
+    let unknown = run(&["--rule", "orchestral/typo", path]);
+    assert_eq!(unknown.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&unknown.stderr);
+    assert!(stderr.contains("unknown rule \"orchestral/typo\""));
+    assert!(stderr.contains("orchestral/clef"));
+
+    fs::write(
+        directory.path().join("scorelint.json"),
+        r#"{"rules":{"typo":"error"}}"#,
+    )
+    .unwrap();
+    let invalid = run(&["--rule", "orchestral/clef", path]);
+    assert_eq!(invalid.status.code(), Some(2));
 }
 
 #[test]
