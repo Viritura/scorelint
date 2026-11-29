@@ -201,11 +201,16 @@ default 2. `assumeMnxSequenceOrder` is off by default.
 
 - **Finding:** voice 2 in a measure contains only visible rests; or a visible
   voice 2 rest has the same position and duration as a visible rest in voice 1
-  (one finding per voice per measure).
-- **Non-finding:** hidden rests; rests in voice 1; a secondary rest where the
+  (one finding per voice per measure); or a voice contains only rests of
+  unrecorded visibility while another voice on the same staff has notes. The
+  last check does not need voice order: an extra voice, even with hidden
+  rests, can fix the other voice's stem directions.
+- **Non-finding:** hidden rests; rests in a ranked voice 1; a secondary rest where the
   other voice has notes, such as each voice's own entry point; partially
-  overlapping rests.
-- **Unavailable:** voice order or rest visibility unknown.
+  overlapping rests; spacer-only voices; rests on a staff with no notes.
+- **Unavailable:** voice order or rest visibility unknown for the
+  visible-rest and duplicate checks; cross-staff events for the rest-only
+  voice check.
 
 Options: `assumeMnxSequenceOrder` is off by default. `duplicateRests` is on by
 default; set it to false to report only measures of rests. MNX does not record

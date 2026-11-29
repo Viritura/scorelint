@@ -34,20 +34,42 @@ fn voice_checks_use_per_staff_sequence_order_only_when_requested() {
         [(1, Some(1)), (2, Some(1)), (1, Some(2))]
     );
     let default = scorelint_rules::analyze(&score, &Default::default()).unwrap();
-    for rule in ["voice/secondary-without-primary", "voice/stray-rest"] {
-        assert!(default.coverage.iter().any(|entry| {
-            entry.rule_id == rule && entry.status == scorelint_core::CoverageStatus::NotChecked
-        }));
-    }
+    assert!(default.coverage.iter().any(|entry| {
+        entry.rule_id == "voice/secondary-without-primary"
+            && entry.status == scorelint_core::CoverageStatus::NotChecked
+    }));
+    // Without voice order, a rest-only sequence beside notes on the same staff
+    // is still reported, whichever sequence comes first.
+    assert!(default.coverage.iter().any(|entry| {
+        entry.rule_id == "voice/stray-rest"
+            && entry.status == scorelint_core::CoverageStatus::Partial
+    }));
+    let unordered: Vec<_> = default
+        .findings
+        .iter()
+        .filter(|finding| finding.rule_id == "voice/stray-rest")
+        .map(|finding| finding.location.selector.as_str())
+        .collect();
+    assert_eq!(
+        unordered,
+        [
+            "/parts/0/measures/0/sequences/0",
+            "/parts/0/measures/1/sequences/1/content/0",
+            "/parts/0/measures/2/sequences/1"
+        ]
+    );
 
     let one_rule = serde_json::from_str(
         r#"{"rules":{"voice/secondary-without-primary":{"options":{"assumeMnxSequenceOrder":true}}}}"#,
     )
     .unwrap();
     let one_report = scorelint_rules::analyze(&score, &one_rule).unwrap();
-    assert!(one_report.coverage.iter().any(|entry| {
+    assert!(!one_report.coverage.iter().any(|entry| {
         entry.rule_id == "voice/stray-rest"
-            && entry.status == scorelint_core::CoverageStatus::NotChecked
+            && entry
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("omitted"))
     }));
 
     let config = serde_json::from_str(
@@ -63,11 +85,17 @@ fn voice_checks_use_per_staff_sequence_order_only_when_requested() {
         .iter()
         .filter(|finding| finding.rule_id.starts_with("voice/"))
         .collect();
-    assert_eq!(findings.len(), 1);
+    assert_eq!(findings.len(), 2);
     assert_eq!(findings[0].rule_id, "voice/secondary-without-primary");
     assert_eq!(
         findings[0].location.selector,
         "/parts/0/measures/0/sequences/2/content/0"
+    );
+    // Ranked voice 1 rests are the primary voice's own; only voice 2 is reported.
+    assert_eq!(findings[1].rule_id, "voice/stray-rest");
+    assert_eq!(
+        findings[1].location.selector,
+        "/parts/0/measures/2/sequences/1"
     );
     assert!(findings[0]
         .assumptions

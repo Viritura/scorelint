@@ -149,7 +149,7 @@ Warnings and informational findings alone do not fail a command.
 | `spelling/chromatic-direction` | info | `minLength` | Ascending-sharp and descending-flat advice for chromatic runs of at least `minLength` notes (default 4), tempered by the written key. |
 | `spelling/accidental-churn` | info | | Adjacent accidental changes on one letter where another spelling fits the key signature. |
 | `voice/secondary-without-primary` | info | `minMeasures`, `assumeMnxSequenceOrder` | A secondary voice holding notes while voice 1 is empty for `minMeasures` consecutive measures (default 2). |
-| `voice/stray-rest` | info | `assumeMnxSequenceOrder`, `duplicateRests` | Visible rests in a secondary voice that has no notes in the measure, and secondary-voice rests that duplicate a visible rest in another voice at the same position and duration (`duplicateRests`, default true). |
+| `voice/stray-rest` | info | `assumeMnxSequenceOrder`, `duplicateRests` | Visible rests in a secondary voice that has no notes in the measure, rest-only voices of unrecorded visibility beside notes on the same staff, and secondary-voice rests that duplicate a visible rest in another voice at the same position and duration (`duplicateRests`, default true). |
 
 `checked`, `partial`, `notChecked`, and `disabled` are reported per rule.
 `checked` means the implemented subset was examined, not that every possible
@@ -167,8 +167,11 @@ rule with `"options": { "assumeMnxSequenceOrder": true }`. The first present
 sequence on each staff is treated as voice 1. Coverage remains partial because
 omitted or reordered sequences cannot establish the original voice order.
 Parts with cross-staff events cannot currently use this sequence-order check.
-MNX does not record whether a rest is actually rendered, so `voice/stray-rest`
-does not report rests with unknown visibility.
+MNX does not record whether a rest is actually rendered. Without voice order,
+`voice/stray-rest` still reports a sequence of only rests that shares a staff
+with a sequence of notes, because the extra voice can fix the notes' stem
+directions even if its rests are hidden. It does not claim those rests are
+visible, and it does not report duplicate rests of unknown visibility.
 
 For example, to opt in both rules in a score's configuration:
 
