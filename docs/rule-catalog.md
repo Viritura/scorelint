@@ -134,11 +134,13 @@ continue across barlines.
 | Rule | Checks | Facts | Mode | Status |
 | --- | --- | --- | --- | --- |
 | `voice/secondary-without-primary` | A secondary voice carries notes for several measures while the primary voice on that staff has none, which often means music was entered in the wrong voice | VOICE, DUR | suggestion | prototype; MuseScore or opt-in MNX ordering |
+| `voice/empty-voice` | A voice contains only space in a measure while another voice on the same staff has notes; some notation applications may still count it during multi-voice layout | VOICE | suggestion | prototype |
 | `voice/stray-rest` | A secondary voice contains only visible rests in a measure, a voice of only rests shares a staff with a voice of notes, or a visible secondary rest duplicates another voice's rest at the same position, which is often left over from editing | VOICE, DUR, VISIBLE | suggestion | prototype |
 
 Voice roles come from the source format, not from opaque labels. MuseScore
 provides voice order; MNX voice labels have no defined order. An opt-in per-staff
 sequence-order assumption enables these checks for MNX with partial coverage.
+`voice/empty-voice` only needs event voice labels, not voice order.
 
 ## Rhythm and notation
 
@@ -264,7 +266,7 @@ unintended patterns with low noise. Each rule's cases are specified in
 | Instrument | `orchestral/clef`, `instrument/transposition`, `instrument/transposed-key`, `orchestral/range` | check |
 | Notation | `rhythm/strong-boundary`, `rhythm/beam-boundary` | suggestion |
 | Spelling | `spelling/melodic-interval`, `spelling/chromatic-direction`, `spelling/accidental-churn` | suggestion |
-| Voices | `voice/secondary-without-primary`, `voice/stray-rest` | suggestion |
+| Voices | `voice/secondary-without-primary`, `voice/empty-voice`, `voice/stray-rest` | suggestion |
 
 `spelling/melodic-interval` replaces the augmented-second prototype: it asks
 whether a melodic interval is spelled as the number of staff steps a reader

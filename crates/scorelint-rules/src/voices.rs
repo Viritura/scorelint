@@ -11,9 +11,11 @@ use scorelint_core::rules::validate_typed;
 use scorelint_core::{Rule, RuleResult};
 
 pub struct SecondaryWithoutPrimaryRule;
+pub struct EmptyVoiceRule;
 pub struct StrayRestRule;
 
 const SECONDARY: &str = "voice/secondary-without-primary";
+const EMPTY_VOICE: &str = "voice/empty-voice";
 const STRAY_REST: &str = "voice/stray-rest";
 const NO_ORDER: &str = "voice order is not available from this source";
 
@@ -122,6 +124,33 @@ fn rest_voices_beside_notes(events: &[Event], ranked: Option<bool>) -> Option<Ve
         }
     }
     Some(found)
+}
+
+fn space_voices_beside_notes(events: &[Event]) -> Vec<&Event> {
+    let mut staves: BTreeMap<u32, BTreeMap<&str, Vec<&Event>>> = BTreeMap::new();
+    for event in events {
+        staves
+            .entry(event.staff)
+            .or_default()
+            .entry(&event.voice)
+            .or_default()
+            .push(event);
+    }
+    let mut found = Vec::new();
+    for voices in staves.values() {
+        if !voices.values().flatten().any(|event| sounds(event)) {
+            continue;
+        }
+        for voice_events in voices.values() {
+            if voice_events
+                .iter()
+                .all(|event| event.kind == EventKind::Space)
+            {
+                found.push(voice_events[0]);
+            }
+        }
+    }
+    found
 }
 
 fn unavailable_measure(score: &Score, part: &Part, index: usize) -> bool {
@@ -426,6 +455,50 @@ impl Rule for StrayRestRule {
     }
 }
 
+impl Rule for EmptyVoiceRule {
+    fn id(&self) -> &'static str {
+        EMPTY_VOICE
+    }
+
+    fn default_level(&self) -> Level {
+        Level::Info
+    }
+
+    fn required_facts(&self) -> &'static [Fact] {
+        &[Fact::Voices]
+    }
+
+    fn check(&self, score: &Score, config: &Config) -> RuleResult {
+        let mut result = RuleResult::default();
+        for part in &score.parts {
+            if config.level(EMPTY_VOICE, Some(&part.id), self.default_level()) == Level::Off {
+                continue;
+            }
+            for measure in &part.measures {
+                if unavailable_measure(score, part, measure.index) {
+                    continue;
+                }
+                result.examined += 1;
+                for event in space_voices_beside_notes(&measure.events) {
+                    let mut finding = Finding::new(
+                        EMPTY_VOICE,
+                        "voices",
+                        "A voice contains only space while another voice on this staff has notes",
+                        event.location.clone(),
+                    );
+                    finding.assumptions.push(
+                        "a space-only voice beside notes is usually leftover sequence content and \
+                         may affect multi-voice layout in some notation applications"
+                            .to_owned(),
+                    );
+                    result.findings.push(finding);
+                }
+            }
+        }
+        result
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::analyze;
@@ -561,6 +634,7 @@ mod tests {
 
     fn sequenced(selector: &str, sequence: u32, kind: EventKind, staff: u32) -> Event {
         let mut event = voiced(selector, 0, kind == EventKind::Notes, None);
+        event.voice = sequence.to_string();
         event.voice_order = None;
         event.sequence_order = Some(sequence);
         event.kind = kind;
@@ -635,5 +709,56 @@ mod tests {
         let (findings, _) = run(super::STRAY_REST, vec![bar("a", 2), bar("b", 1)]);
         // Voice 1 rests beside voice 2 notes are the primary voice's own rests.
         assert_eq!(findings, ["a/2"]);
+    }
+
+    #[test]
+    fn space_only_voice_beside_notes_is_reported_without_voice_order() {
+        use EventKind::{Notes, Rest, Space};
+        let mut mixed_space_and_rest = sequenced("m2/2-space", 2, Space, 1);
+        mixed_space_and_rest.voice = "2".to_owned();
+        let mut rest = sequenced("m2/2-rest", 2, Rest, 1);
+        rest.voice = "2".to_owned();
+        let mut mixed_space_and_note = sequenced("m3/2-space", 2, Space, 1);
+        mixed_space_and_note.voice = "2".to_owned();
+        let mut note = sequenced("m3/2-note", 2, Notes, 1);
+        note.voice = "2".to_owned();
+
+        let (findings, status) = run(
+            super::EMPTY_VOICE,
+            vec![
+                measure(
+                    0,
+                    vec![
+                        sequenced("m1/1", 1, Notes, 1),
+                        sequenced("m1/2", 2, Space, 1),
+                    ],
+                ),
+                measure(
+                    1,
+                    vec![sequenced("m2/1", 1, Notes, 1), mixed_space_and_rest, rest],
+                ),
+                measure(
+                    2,
+                    vec![sequenced("m3/1", 1, Notes, 1), mixed_space_and_note, note],
+                ),
+                measure(3, vec![sequenced("m4/1", 1, Space, 1)]),
+                measure(
+                    4,
+                    vec![
+                        sequenced("m5/1", 1, Notes, 1),
+                        sequenced("m5/2", 2, Space, 2),
+                    ],
+                ),
+                measure(
+                    5,
+                    vec![
+                        sequenced("m6/1", 1, Notes, 1),
+                        sequenced("m6/2", 2, Rest, 1),
+                    ],
+                ),
+            ],
+        );
+        assert_eq!(findings, ["m1/2"]);
+        assert_eq!(status, CoverageStatus::Checked);
     }
 }

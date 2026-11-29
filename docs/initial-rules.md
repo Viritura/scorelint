@@ -216,3 +216,14 @@ Options: `assumeMnxSequenceOrder` is off by default. `duplicateRests` is on by
 default; set it to false to report only measures of rests. MNX does not record
 rendered rest visibility, so unknown-visibility rests are not reported as
 visible.
+
+### `voice/empty-voice` (suggestion, info)
+
+- **Finding:** a voice contains only space events in a measure while another
+  voice on the same staff has notes. This does not depend on voice ordering.
+- **Non-finding:** a voice contains any note or rest as well as space; space
+  appears on a staff with no notes in another voice.
+
+The finding identifies likely leftover sequence content, not a guaranteed
+engraving defect. Some notation applications may still count an empty voice
+during multi-voice layout.
