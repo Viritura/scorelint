@@ -1,6 +1,7 @@
 //! Read a subset of MNX into Scorelint's format-independent model.
 
 mod sequence;
+mod slurs;
 mod value;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -436,6 +437,7 @@ fn resolve(part: &mut Part, pending: &mut Pending, beams: Vec<PendingBeam>) -> R
         // Missing targets were reported above.
         if let Some((end_midi, end_written, target)) = notes.get(&tie.target_id) {
             part.ties.push(Tie {
+                ordinary: tie.ordinary,
                 start_midi: tie.start_midi,
                 end_midi: *end_midi,
                 start_written: tie.start_written,
@@ -573,6 +575,7 @@ fn parse_part(
         measures: Vec::new(),
         glissandi: Vec::new(),
         ties: Vec::new(),
+        slurs: Some(Vec::new()),
     };
     let mut pending_beams = Vec::new();
     for (measure_index, (raw_measure, global)) in raw_measures.iter().zip(globals).enumerate() {
@@ -771,6 +774,7 @@ fn parse_part(
         part.measures.push(measure);
     }
     resolve(&mut part, &mut pending, pending_beams)?;
+    slurs::resolve(&mut part, &mut pending);
     Ok((part, pending.limitations))
 }
 

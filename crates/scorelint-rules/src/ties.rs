@@ -117,6 +117,7 @@ mod tests {
 
     fn tie(from: Pitch, to: Pitch) -> Tie {
         Tie {
+            ordinary: true,
             start_midi: Some(from.midi()),
             end_midi: Some(to.midi()),
             start_written: Some(from),

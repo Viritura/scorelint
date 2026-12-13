@@ -57,6 +57,7 @@ pub struct PendingGliss {
 }
 
 pub struct PendingTie {
+    pub ordinary: bool,
     pub start_midi: Option<i16>,
     pub start_written: Option<Pitch>,
     pub location: SourceLocation,
@@ -69,6 +70,7 @@ pub struct Pending {
     pub ties: Vec<PendingTie>,
     pub glissandi: Vec<PendingGliss>,
     pub limitations: Vec<Limitation>,
+    pub slurs: Vec<crate::slurs::PendingSlur>,
 }
 
 impl Pending {
@@ -145,9 +147,14 @@ fn note(
             let tie_path = format!("{path}/ties/{index}");
             object(tie, &tie_path)?;
             tied = true;
+            let ordinary = !matches!(
+                optional_string(tie, "targetType", &tie_path)?,
+                Some("crossJump" | "arpeggio")
+            ) && tie.get("lv").and_then(Value::as_bool) != Some(true);
             if let Some(target) = optional_string(tie, "target", &tie_path)? {
                 pending.tie_targets.insert(target.to_owned());
                 pending.ties.push(PendingTie {
+                    ordinary,
                     start_midi: Some(sounding.midi()),
                     start_written: written,
                     location: location.clone(),
@@ -206,6 +213,7 @@ fn event(
         multiply(duration, scale, path)?
     };
     let location = ctx.location(path, start, event_staff, id);
+    crate::slurs::read(value, &location, grace, pending)?;
     let mut notes = Vec::new();
     if let Some(raw_notes) = value.get("notes") {
         for (index, raw_note) in array(raw_notes, &format!("{path}/notes"))?

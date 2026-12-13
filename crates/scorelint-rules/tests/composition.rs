@@ -26,7 +26,9 @@ fn score() -> Score {
                     location: location.clone(),
                     measures: Vec::new(),
                     glissandi: Vec::new(),
+                    slurs: None,
                     ties: vec![Tie {
+                        ordinary: true,
                         start_midi: Some(68),
                         end_midi: Some(68),
                         start_written: Some(Pitch {
