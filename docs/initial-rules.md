@@ -99,6 +99,28 @@ coverage.
 
 ## Notation
 
+### `slur/tie-interaction` (suggestion, warning)
+
+- **Finding:** an authored phrase slur ends on the first or middle note of a
+  tie chain. Phrase slurs normally include the complete tied duration of their
+  final note, but intentional exceptions and older editions may differ.
+- **Non-finding:** an untied final note, a slur reaching the last tied note,
+  or a grace-to-principal slur.
+- **Unavailable:** readers other than MNX do not yet supply authored slurs.
+  Unresolved endpoints and incomplete, branching, backward, or nonordinary
+  tie chains are reported as incomplete coverage, not guessed.
+
+MNX `endNote` selects a particular note of the `target` event. Without it, a
+chord with a continuing tied note produces a low-confidence review advisory,
+never a move proposal. An unambiguous endpoint with a complete ordinary
+forward tie chain produces a `moveSlurEnd` semantic suggestion containing the
+slur location, final event `target`, and final `endNote` locations. A host may
+offer that proposal as an explicit quick fix; Scorelint has no source writer
+or quick-fix UI and never applies it automatically. Proposals require IDs for
+the final event and note, and are withheld when relevant reader limitations
+leave the chain uncertain. As with other rules, severity and disabling can be
+configured globally or per part.
+
 ### `rhythm/strong-boundary` and `rhythm/beam-boundary` (suggestion, info)
 
 - **Finding:** a half note starting on the second eighth of 6/8; a beam

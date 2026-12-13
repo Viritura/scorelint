@@ -44,6 +44,7 @@ pub enum Fact {
     Voices,
     /// Which note each tie connects to.
     TieEndpoints,
+    Slurs,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -131,6 +132,9 @@ pub struct Part {
     pub glissandi: Vec<Glissando>,
     #[serde(default)]
     pub ties: Vec<Tie>,
+    /// None when the reader does not supply authored slur endpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slurs: Option<Vec<Slur>>,
 }
 
 /// Concert pitch minus written pitch.
@@ -387,10 +391,23 @@ pub struct Glissando {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tie {
+    /// False for cross-jump, arpeggio, or laissez-vibrer ties.
+    #[serde(default = "yes")]
+    pub ordinary: bool,
     pub start_midi: Option<i16>,
     pub end_midi: Option<i16>,
     pub start_written: Option<Pitch>,
     pub end_written: Option<Pitch>,
     pub location: SourceLocation,
     pub target: SourceLocation,
+}
+
+/// An authored slur and its possible target notes. More than one target note
+/// means the source did not disambiguate a chord endpoint.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Slur {
+    pub location: SourceLocation,
+    pub end_notes: Vec<SourceLocation>,
+    pub grace_to_principal: bool,
 }

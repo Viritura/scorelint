@@ -163,7 +163,7 @@ sequence-order assumption enables these checks for MNX with partial coverage.
 | `dynamics/entry` | Defer until a useful, low-noise definition of an entry needing a dynamic exists | DYN, DUR | deferred | deferred |
 | `dynamics/hairpin-direction` | Consider a suggestion only with comparable explicit start and end dynamics; a hairpin need not have an explicit target | DYN | suggestion | P3 |
 | `articulation/notation` | Defer until a specific observable conflict is defined; staccato marks and augmentation dots are different and may coexist | ART, TIE | deferred | deferred |
-| `slur/tie-interaction` | Compare an explicit slur endpoint with the end of a linked tie chain under a chosen house style; allow older editions and other exceptions | SLUR, TIE | check | P2 |
+| `slur/tie-interaction` | Warn when an authored phrase slur ends before its target note's tie chain; exempt grace-to-principal slurs and allow intentional exceptions | SLUR, TIE | suggestion | prototype; MNX endpoints and conservative move proposals |
 | `technique/state-consistency` | Defer until specific contradictory marks are defined; no cancellation is required at a section boundary or the end of a movement | TECH | deferred | deferred |
 
 Playback settings are out of scope for portable notation linting because
@@ -199,7 +199,7 @@ query layer.
 | DYN | Dynamics and hairpins | no |
 | TECH | Persistent technique state: arco/pizz, brass mutes, harmonics, stopped, sul pont. | no |
 | INSTCHG | Instrument changes over time | no |
-| SLUR | Slurs | no |
+| SLUR | Authored slur endpoints, including explicit chord end notes | MNX only |
 | ART | Articulations | no |
 | ORN | Ornaments, trills | no |
 | ACC | Displayed accidentals, including courtesy and editorial | no |

@@ -553,6 +553,7 @@ pub(crate) fn build(
             measures,
             glissandi: Vec::new(),
             ties: Vec::new(),
+            slurs: None,
         },
         notes,
         glissandi,

@@ -143,6 +143,7 @@ Warnings and informational findings alone do not fail a command.
 | `instrument/transposition` | warning | `instruments` | Part transpositions that differ from the preset's transpositions for the instrument. |
 | `instrument/transposed-key` | warning | | Displayed key signatures that do not match the concert key transposed for the part, such as concert keys left on clarinet, horn, or trumpet staves. MuseScore concert-pitch scores use saved part excerpts when available; unmatched or incomplete written keys are reported as not checked. |
 | `rhythm/tie-pitch` | warning | `allowEnharmonic` | Ties between different pitches. Enharmonic ties such as G-sharp to A-flat are allowed by default. |
+| `slur/tie-interaction` | warning | | Advisory when an authored phrase slur ends before its target note's tie chain ends. MNX only; grace-to-principal slurs are exempt. |
 | `rhythm/strong-boundary` | info | `meterGroups`, `allowSyncopation` | Notes and rests crossing strong metric boundaries. |
 | `rhythm/beam-boundary` | info | `meterGroups` | Explicit primary beams crossing those boundaries. |
 | `spelling/melodic-interval` | info | `allow` | Augmented and diminished melodic intervals, with a respelling that keeps both neighbouring intervals ordinary. `A1`, `A4`, and `d5` are allowed by default. |

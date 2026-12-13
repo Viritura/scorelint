@@ -675,6 +675,7 @@ pub fn parse(
         measures: Vec::new(),
         glissandi: Vec::new(),
         ties: Vec::new(),
+        slurs: None,
     };
     for (measure_index, raw) in children(node, "measure").enumerate() {
         let number = raw

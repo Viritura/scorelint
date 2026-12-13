@@ -92,6 +92,7 @@ pub fn corroborate(findings: &mut [Finding]) {
         SemanticEdit::Respell {
             location, written, ..
         } => Some((location.selector.clone(), written.to_string())),
+        SemanticEdit::MoveSlurEnd { .. } => None,
     };
     let keys: Vec<_> = findings.iter().map(key).collect();
     let mut rules_by_edit: BTreeMap<&(String, String), BTreeSet<&str>> = BTreeMap::new();
@@ -145,6 +146,13 @@ pub struct Suggestion {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SemanticEdit {
+    /// Explicit proposal for a host, never an automatic source rewrite.
+    MoveSlurEnd {
+        location: SourceLocation,
+        target: Box<SourceLocation>,
+        #[serde(rename = "endNote")]
+        end_note: Box<SourceLocation>,
+    },
     Respell {
         location: SourceLocation,
         written: Pitch,

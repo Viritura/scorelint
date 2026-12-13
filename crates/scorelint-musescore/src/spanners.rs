@@ -142,6 +142,7 @@ impl Spanners {
         for (part, (start_midi, start_written, location), target) in self.tie_starts {
             match self.tie_ends.remove(&target) {
                 Some((end_midi, end_written, target)) => parts[part].ties.push(Tie {
+                    ordinary: true,
                     start_midi,
                     end_midi,
                     start_written,
