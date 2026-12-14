@@ -1,12 +1,30 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::Deserialize;
+use serde_json::Value;
+
 use scorelint_core::diagnostic::{Confidence, Finding, SemanticEdit, Suggestion};
 use scorelint_core::model::{Event, Fact, Note, Score, SourceLocation, Tie};
+use scorelint_core::rules::validate_typed;
 use scorelint_core::{Config, Level, Rule, RuleResult};
 
 pub struct SlurTieInteractionRule;
 
 const ID: &str = "slur/tie-interaction";
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Endpoint {
+    TieStart,
+    #[default]
+    TieEnd,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Options {
+    endpoint: Endpoint,
+}
 
 struct Chain<'a> {
     continues: bool,
@@ -24,6 +42,7 @@ fn chain_end<'a>(
     start: &SourceLocation,
     outgoing: &BTreeMap<&str, Vec<&Tie>>,
     notes: &BTreeMap<&str, (&'a Event, &'a Note)>,
+    reverse: bool,
 ) -> Chain<'a> {
     let mut current = start;
     let mut visited = BTreeSet::new();
@@ -64,7 +83,7 @@ fn chain_end<'a>(
             };
         }
         continues = true;
-        current = &tie.target;
+        current = if reverse { &tie.location } else { &tie.target };
     }
 }
 
@@ -74,7 +93,11 @@ impl Rule for SlurTieInteractionRule {
     }
 
     fn default_level(&self) -> Level {
-        Level::Warning
+        Level::Off
+    }
+
+    fn validate_options(&self, options: &Value) -> Result<(), String> {
+        validate_typed::<Options>(options)
     }
 
     fn required_facts(&self) -> &'static [Fact] {
@@ -106,12 +129,12 @@ impl Rule for SlurTieInteractionRule {
                         .map(move |note| (note.location.selector.as_str(), (event, note)))
                 })
                 .collect();
-            let mut outgoing: BTreeMap<&str, Vec<&Tie>> = BTreeMap::new();
+            let options: Options = config.options(ID, Some(&part.id));
+            let reverse = matches!(options.endpoint, Endpoint::TieStart);
+            let mut links: BTreeMap<&str, Vec<&Tie>> = BTreeMap::new();
             for tie in &part.ties {
-                outgoing
-                    .entry(&tie.location.selector)
-                    .or_default()
-                    .push(tie);
+                let location = if reverse { &tie.target } else { &tie.location };
+                links.entry(&location.selector).or_default().push(tie);
             }
             let complete_ties = !score.limitations.iter().any(|limit| {
                 self.required_facts().contains(&limit.fact)
@@ -124,7 +147,7 @@ impl Rule for SlurTieInteractionRule {
                 let chains: Vec<_> = slur
                     .end_notes
                     .iter()
-                    .map(|note| chain_end(note, &outgoing, &notes))
+                    .map(|note| chain_end(note, &links, &notes, reverse))
                     .collect();
                 if chains.iter().any(|chain| chain.last.is_none()) {
                     result.skipped.push(format!(
@@ -139,10 +162,11 @@ impl Rule for SlurTieInteractionRule {
                 let mut finding = Finding::new(
                     ID,
                     "notation",
-                    if ambiguous {
-                        "A phrase slur targets a chord with a note tied beyond the slur endpoint; review the intended ending"
-                    } else {
-                        "A phrase slur ends before the end of its target note's tie chain"
+                    match (reverse, ambiguous) {
+                        (true, true) => "A phrase slur targets a chord with a note tied from an earlier note; review the intended ending",
+                        (true, false) => "A phrase slur ends after the first note of its target note's tie chain",
+                        (false, true) => "A phrase slur targets a chord with a note tied beyond the slur endpoint; review the intended ending",
+                        (false, false) => "A phrase slur ends before the end of its target note's tie chain",
                     },
                     slur.location.clone(),
                 );
@@ -151,9 +175,10 @@ impl Rule for SlurTieInteractionRule {
                 } else {
                     Confidence::Medium
                 });
-                finding.assumptions.push(
-                    "Phrase slurs normally include the complete tied duration of their final note; intentional exceptions and older editions may differ".to_owned(),
-                );
+                let position = if reverse { "first" } else { "last" };
+                finding.assumptions.push(format!(
+                    "The configured house style ends phrase slurs on the {position} note of a tie chain"
+                ));
                 finding.related_locations.extend(slur.end_notes.clone());
                 if let [Chain {
                     continues: true,
@@ -161,7 +186,7 @@ impl Rule for SlurTieInteractionRule {
                 }] = chains.as_slice()
                 {
                     finding.related_locations.push(note.location.clone());
-                    if complete_ties && event.id.is_some() && note.id.is_some() {
+                    if !reverse && complete_ties && event.id.is_some() && note.id.is_some() {
                         finding.suggestion = Some(Suggestion {
                             description: "Move the slur endpoint to the last tied note (MNX target/endNote); review before applying".to_owned(),
                             edit: Some(SemanticEdit::MoveSlurEnd {

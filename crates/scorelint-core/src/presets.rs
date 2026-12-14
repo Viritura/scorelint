@@ -4,22 +4,116 @@
 
 use serde_json::{json, Value};
 
-use crate::config::{Config, RuleSetting};
+use crate::config::{Config, Level, RuleSetting};
 
-pub const DEFAULT: &str = "orchestra";
-pub const NAMES: [&str; 3] = ["orchestra", "brass-band", "none"];
+pub const DEFAULT: &str = "default";
+pub const NAMES: [&str; 6] = [
+    DEFAULT,
+    "recommended",
+    "orchestra",
+    "brass-band",
+    "orchestral-traditional",
+    "orchestral-modern",
+];
 
 pub fn preset(name: &str) -> Option<Config> {
     match name {
+        DEFAULT => Some(default_bundle()),
+        "recommended" => Some(recommended()),
         "orchestra" => Some(orchestra()),
         "brass-band" => {
             let mut config = orchestra();
             config.overlay(brass_band());
             Some(config)
         }
-        "none" => Some(Config::default()),
+        "orchestral-traditional" => Some(traditional()),
+        "orchestral-modern" => Some(modern()),
         _ => None,
     }
+}
+
+fn recommended() -> Config {
+    let mut config = Config::default();
+    for id in [
+        "orchestral/clef",
+        "instrument/transposition",
+        "instrument/transposed-key",
+        "rhythm/tie-pitch",
+    ] {
+        config.rules.insert(id.to_owned(), Level::Warning.into());
+    }
+    for id in [
+        "orchestral/range",
+        "rhythm/strong-boundary",
+        "rhythm/beam-boundary",
+        "spelling/melodic-interval",
+        "spelling/chromatic-direction",
+        "spelling/accidental-churn",
+        "voice/secondary-without-primary",
+        "voice/empty-voice",
+        "voice/stray-rest",
+    ] {
+        config.rules.insert(id.to_owned(), Level::Info.into());
+    }
+    for id in [
+        "slur/tie-interaction",
+        "orchestral/string-stops",
+        "orchestral/trombone-glissando",
+    ] {
+        config.rules.insert(id.to_owned(), Level::Off.into());
+    }
+    config
+}
+
+fn default_bundle() -> Config {
+    let mut config = recommended();
+    config.overlay(orchestra());
+    config
+}
+
+fn traditional() -> Config {
+    let mut config = default_bundle();
+    config.overlay(rules(vec![
+        (
+            "instrument/transposition",
+            json!({ "instruments": {
+                "brass.french-horn": [
+                    interval(-4, -7), interval(-1, -2), interval(-2, -3),
+                    interval(-3, -5), interval(-3, -6), interval(-5, -8),
+                    interval(-5, -9), interval(-6, -10), interval(-7, -12),
+                    interval(0, 0)
+                ],
+                "brass.trumpet.bflat": [
+                    interval(-1, -2), interval(0, 0), interval(1, 2),
+                    interval(2, 3), interval(2, 4), interval(3, 5), interval(-2, -3)
+                ]
+            }}),
+        ),
+        (
+            "instrument/transposed-key",
+            json!({ "allowNoKeyFor": ["brass.french-horn", "brass.trumpet.bflat", "brass.trumpet.c"] }),
+        ),
+    ]));
+    config
+}
+
+fn modern() -> Config {
+    let mut config = default_bundle();
+    config.overlay(rules(vec![(
+        "instrument/transposition",
+        json!({ "instruments": {
+            "brass.trumpet.c": [interval(0, 0)]
+        }}),
+    )]));
+    config.rules.insert(
+        "slur/tie-interaction".to_owned(),
+        RuleSetting {
+            level: Some(Level::Warning),
+            options: json!({ "endpoint": "tie-end" }),
+            ..RuleSetting::default()
+        },
+    );
+    config
 }
 
 fn rules(settings: Vec<(&str, Value)>) -> Config {

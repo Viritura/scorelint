@@ -35,7 +35,10 @@ fn event(input: &mut Value, measure: usize, index: usize) -> &mut Value {
 fn analyze(input: &Value, config: &str) -> Report {
     let score = scorelint_mnx::parse(&input.to_string()).unwrap();
     let before = serde_json::to_value(&score).unwrap();
-    let config: Config = serde_json::from_str(config).unwrap();
+    let mut config: Config = serde_json::from_str(config).unwrap();
+    if config.extends.is_none() {
+        config.extends = Some(vec!["scorelint:orchestral-modern".to_owned()]);
+    }
     let report = analyze_with_rules(&score, &config, &[&SlurTieInteractionRule]).unwrap();
     assert_eq!(before, serde_json::to_value(&score).unwrap());
     report
@@ -80,11 +83,36 @@ fn phrase_slur_proposes_last_note_across_a_barline_without_mutation() {
     assert!(analyze(&input, "{}").findings[0].suggestion.is_none());
 
     let score = scorelint_mnx::parse(&fixture().to_string()).unwrap();
-    assert!(scorelint_rules::analyze(&score, &Config::default())
+    assert!(!scorelint_rules::analyze(&score, &Config::default())
         .unwrap()
         .findings
         .iter()
         .any(|finding| finding.rule_id == ID));
+}
+
+#[test]
+fn traditional_preset_leaves_slurs_off_but_projects_can_enforce_tie_start() {
+    let mut input = fixture();
+    let traditional = r#"{"extends":["scorelint:orchestral-traditional"]}"#;
+    let strict = r#"{
+        "extends":["scorelint:orchestral-traditional"],
+        "rules":{"slur/tie-interaction":{"level":"warning","options":{"endpoint":"tie-start"}}}
+    }"#;
+    assert_eq!(
+        analyze(&input, traditional).coverage[0].status,
+        CoverageStatus::Disabled
+    );
+    assert!(analyze(&input, strict).findings.is_empty());
+    event(&mut input, 0, 0)["slurs"][0] = json!({"target": "last", "endNote": "n3"});
+    let report = analyze(&input, strict);
+    assert_eq!(report.findings.len(), 1);
+    assert!(report.findings[0].message.contains("after the first note"));
+    assert_eq!(
+        report.findings[0].related_locations[1]
+            .element_id
+            .as_deref(),
+        Some("n1")
+    );
 }
 
 #[test]
@@ -185,8 +213,8 @@ fn unsupported_or_invalid_endpoints_are_explicitly_incomplete() {
     }
     let mut score = scorelint_mnx::parse(&fixture().to_string()).unwrap();
     score.parts[0].slurs = None;
-    let report =
-        analyze_with_rules(&score, &Config::default(), &[&SlurTieInteractionRule]).unwrap();
+    let config = serde_json::from_str(r#"{"extends":["scorelint:orchestral-modern"]}"#).unwrap();
+    let report = analyze_with_rules(&score, &config, &[&SlurTieInteractionRule]).unwrap();
     assert_eq!(report.coverage[0].status, CoverageStatus::NotChecked);
     assert!(!report.coverage[0].reasons.is_empty());
 }

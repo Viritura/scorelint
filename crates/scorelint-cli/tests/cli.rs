@@ -37,6 +37,159 @@ fn copy_demo(directory: &TempDir, name: &str) -> PathBuf {
 }
 
 #[test]
+fn extends_resolves_nested_paths_and_layers_over_the_cli_base() {
+    let directory = TempDir::new().unwrap();
+    copy_demo(&directory, "demo.mnx");
+    let root = directory.path();
+    fs::create_dir(root.join("styles")).unwrap();
+    for (file, contents) in [
+        (
+            "styles/parent.json",
+            r#"{"extends":["../strict.json"],"rules":{"orchestral/range":"info"}}"#,
+        ),
+        ("strict.json", r#"{"rules":{"orchestral/range":"error"}}"#),
+        (
+            "scorelint.json",
+            r#"{"extends":["styles/parent.json","strict.json"],"rules":{"rhythm/tie-pitch":"off"}}"#,
+        ),
+        (
+            "demo.mnx.scorelint.json",
+            r#"{"parts":{"PViola":{"rules":{"orchestral/range":"warning"}}}}"#,
+        ),
+    ] {
+        fs::write(root.join(file), contents).unwrap();
+    }
+    let lint = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_scorelint"))
+            .current_dir(root)
+            .args(["--format", "json"])
+            .args(args)
+            .arg("demo.mnx")
+            .output()
+            .unwrap();
+        parsed(&output)["files"][0]["report"].clone()
+    };
+    let range_level = |report: &Value| {
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|finding| finding["ruleId"] == "orchestral/range")
+            .unwrap()["severity"]
+            .clone()
+    };
+    assert_eq!(
+        range_level(&lint(&["--extends", "scorelint:default", "--no-sidecar"])),
+        "error"
+    );
+    assert_eq!(
+        range_level(&lint(&["--extends", "scorelint:default"])),
+        "warning"
+    );
+    fs::write(root.join("scorelint.json"), r#"{"extends":[]}"#).unwrap();
+    let clean = lint(&["--no-sidecar"]);
+    assert!(clean["findings"].as_array().unwrap().is_empty());
+    assert!(clean["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|entry| entry["status"] == "disabled"));
+    fs::remove_file(root.join("scorelint.json")).unwrap();
+    let modern = lint(&[
+        "--extends",
+        "scorelint:orchestral-modern",
+        "--extends",
+        "strict.json",
+        "--no-sidecar",
+    ]);
+    assert_eq!(range_level(&modern), "error");
+    assert!(modern["coverage"].as_array().unwrap().iter().any(|entry| {
+        entry["ruleId"] == "slur/tie-interaction" && entry["status"] == "checked"
+    }));
+}
+
+#[test]
+fn invalid_extends_report_the_reference_and_exit_nonzero() {
+    let directory = TempDir::new().unwrap();
+    let score = copy_demo(&directory, "demo.mnx");
+    let root = directory.path();
+    fs::write(
+        root.join("loop.json"),
+        r#"{"extends":["./scorelint.json"]}"#,
+    )
+    .unwrap();
+    for (parent, expected) in [
+        ("loop.json", "inheritance cycle"),
+        ("missing.json", "missing.json"),
+        ("scorelint:no-such-preset", "unknown preset"),
+    ] {
+        fs::write(
+            root.join("scorelint.json"),
+            json!({"extends": [parent]}).to_string(),
+        )
+        .unwrap();
+        let output = run(&[score.to_str().unwrap()]);
+        assert_eq!(output.status.code(), Some(2));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(parent) && stderr.contains(expected),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn legacy_sidecar_can_replace_the_project_ensemble_without_losing_rule_overrides() {
+    let directory = TempDir::new().unwrap();
+    let score = copy_demo(&directory, "demo.mnx");
+    fs::write(
+        directory.path().join("scorelint.json"),
+        r#"{"preset":"orchestra","rules":{"orchestral/range":"warning"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        directory.path().join("demo.mnx.scorelint.json"),
+        r#"{"preset":"none"}"#,
+    )
+    .unwrap();
+    let output = run(&["--format", "json", score.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0));
+    let report = parsed(&output);
+    let findings = report["files"][0]["report"]["findings"].as_array().unwrap();
+    assert!(findings
+        .iter()
+        .all(|finding| finding["ruleId"] != "orchestral/clef"));
+    assert!(findings.iter().any(|finding| {
+        finding["ruleId"] == "orchestral/range" && finding["severity"] == "warning"
+    }));
+}
+
+#[test]
+fn init_creates_a_preset_reference_and_requires_force_to_replace_it() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("scorelint.json");
+    let init = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_scorelint"))
+            .current_dir(directory.path())
+            .arg("init")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let read = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
+    assert!(init(&[]).status.success());
+    assert_eq!(read(), json!({"extends": ["scorelint:default"]}));
+    let refused = init(&["--preset", "orchestral-modern"]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--force"));
+    assert_eq!(read(), json!({"extends": ["scorelint:default"]}));
+    assert!(init(&["--preset", "orchestral-modern", "--force"])
+        .status
+        .success());
+    assert_eq!(read(), json!({"extends": ["scorelint:orchestral-modern"]}));
+}
+
+#[test]
 fn compact_and_verbose_text_preserve_every_finding() {
     let score = fixture("orchestral-demo.mnx");
     let path = score.to_str().unwrap();

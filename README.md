@@ -141,9 +141,9 @@ Warnings and informational findings alone do not fail a command.
 | `orchestral/string-stops` | off | | Simplified adjacent-string assignment and hand-span model for simultaneous stops. |
 | `orchestral/trombone-glissando` | off | | Approximate single-partial slide paths for tenor trombone, optionally including F attachment. |
 | `instrument/transposition` | warning | `instruments` | Part transpositions that differ from the preset's transpositions for the instrument. |
-| `instrument/transposed-key` | warning | | Displayed key signatures that do not match the concert key transposed for the part, such as concert keys left on clarinet, horn, or trumpet staves. MuseScore concert-pitch scores use saved part excerpts when available; unmatched or incomplete written keys are reported as not checked. |
+| `instrument/transposed-key` | warning | `allowNoKeyFor` | Displayed key signatures that do not match the concert key transposed for the part. `allowNoKeyFor` accepts a written key with no sharps or flats for the listed instrument sound IDs. MuseScore concert-pitch scores use saved part excerpts when available. |
 | `rhythm/tie-pitch` | warning | `allowEnharmonic` | Ties between different pitches. Enharmonic ties such as G-sharp to A-flat are allowed by default. |
-| `slur/tie-interaction` | warning | | Advisory when an authored phrase slur ends before its target note's tie chain ends. MNX only; grace-to-principal slurs are exempt. |
+| `slur/tie-interaction` | off | `endpoint` | House-style check for a phrase slur ending on the `tie-start` or `tie-end` (the default option). Enabled by `orchestral-modern`. MNX only; grace-to-principal slurs are exempt. |
 | `rhythm/strong-boundary` | info | `meterGroups`, `allowSyncopation` | Notes and rests crossing strong metric boundaries. |
 | `rhythm/beam-boundary` | info | `meterGroups` | Explicit primary beams crossing those boundaries. |
 | `spelling/melodic-interval` | info | `allow` | Augmented and diminished melodic intervals, with a respelling that keeps both neighbouring intervals ordinary. `A1`, `A4`, and `d5` are allowed by default. |
@@ -220,8 +220,21 @@ of 3/4.
 
 ## Configuration
 
-The CLI starts with built-in defaults, finds the nearest `scorelint.json` from
-the score's directory upward, then overlays `<complete-score-filename>.scorelint.json`.
+Run `scorelint score.mnx` with the default bundle, or try another preset without
+writing a config:
+
+```sh
+scorelint --extends scorelint:orchestral-modern score.mnx
+scorelint --extends scorelint:recommended --extends scorelint:brass-band score.mnx
+scorelint init --preset orchestral-traditional
+```
+
+`init` writes `scorelint.json` in the current directory. It references
+`scorelint:default` unless you select another built-in preset, and refuses to
+overwrite an existing file unless you pass `--force`.
+
+The CLI finds the nearest `scorelint.json` from the score's directory upward,
+then overlays `<complete-score-filename>.scorelint.json`.
 For example, `quartet.mnx` can have `quartet.mnx.scorelint.json`, and
 `quartet.musicxml` can have `quartet.musicxml.scorelint.json`.
 `--config path` selects the project layer instead of discovery; `--no-sidecar`
@@ -231,7 +244,7 @@ properties; ignore lists are appended.
 ```json
 {
   "version": 1,
-  "preset": "orchestra",
+  "extends": ["scorelint:default"],
   "rules": {
     "orchestral/clef": "error",
     "spelling/melodic-interval": { "level": "info", "options": { "allow": ["A1", "A2", "A4", "d5"] } },
@@ -254,16 +267,30 @@ properties; ignore lists are appended.
 }
 ```
 
-A rule setting is a level or an object with `level` and `options`. Options
-merge from defaults, then the preset, then the project and score layers, then
-part overrides. Each rule validates its options, so a misspelled option or an
-unknown clef name is a configuration error.
+`extends` accepts built-in names and local JSON files. Paths are relative to
+the file declaring them, or to the working directory for CLI flags. Parents
+are applied in order, then the declaring file overrides them. Local files can
+extend other files; missing files, unknown presets, and cycles are errors.
+The base is supplied by repeatable `--extends` flags, if present, or by the
+implicit `scorelint:default` if the project config does not declare parents.
+Project and sidecar settings, including their own parents, layer on top. A
+project with `"extends": []` and no CLI extensions starts with all built-ins
+off. Existing configs using `preset` still work, but cannot combine it with
+`extends` in the same file.
 
-`preset` selects ensemble conventions applied beneath your own settings:
-`orchestra` (the default), `brass-band` (treble-clef transposing brass), or
-`none`, which leaves only policy you configure. A preset supplies the clef
-policy for each instrument and the expected transpositions; it describes
-common notation practice, not performer ability.
+| Preset | What it supplies |
+| --- | --- |
+| `scorelint:default` | `recommended` plus `orchestra`. Used when no other base is selected. |
+| `scorelint:recommended` | Baseline rule levels, without ensemble-specific options. |
+| `scorelint:orchestra` | Orchestral clef and transposition options only. |
+| `scorelint:brass-band` | `orchestra` with British brass band options. Combine it with `recommended` to enable the baseline rules. |
+| `scorelint:orchestral-traditional` | `default` with selected historical horn and trumpet transpositions and keyless parts allowed for those instruments. Slur checking stays off. |
+| `scorelint:orchestral-modern` | `default` with C trumpet at pitch and the tie-end slur rule enabled at `warning`. |
+
+A rule setting is a level or an object with `level` and `options`. Setting
+only the level preserves inherited options. Option objects merge key by key;
+arrays replace rather than append. Part overrides take precedence. Each rule
+validates its options.
 
 For `orchestral/clef`, a level on a listed clef wins over the rule level. The
 rule level applies to clefs the policy does not list. `allowedClefs` on a part

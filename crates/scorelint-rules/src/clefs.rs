@@ -32,7 +32,7 @@ impl Rule for ClefRule {
     }
 
     fn default_level(&self) -> Level {
-        Level::Warning
+        Level::Off
     }
 
     fn required_facts(&self) -> &'static [Fact] {
@@ -112,13 +112,7 @@ impl Rule for ClefRule {
                 finding.assumptions.push(if configured {
                     "clef policy supplied by configuration".to_owned()
                 } else {
-                    format!(
-                        "clef convention from the {} preset",
-                        config
-                            .preset
-                            .as_deref()
-                            .unwrap_or(scorelint_core::presets::DEFAULT)
-                    )
+                    "clef convention from the active preset or configuration".to_owned()
                 });
                 if let Some((_, source)) = identity {
                     finding.assumptions.push(source.to_owned());

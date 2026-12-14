@@ -186,7 +186,7 @@ impl Rule for SecondaryWithoutPrimaryRule {
     }
 
     fn default_level(&self) -> Level {
-        Level::Info
+        Level::Off
     }
 
     fn required_facts(&self) -> &'static [Fact] {
@@ -288,7 +288,7 @@ impl Rule for StrayRestRule {
     }
 
     fn default_level(&self) -> Level {
-        Level::Info
+        Level::Off
     }
 
     fn required_facts(&self) -> &'static [Fact] {
@@ -461,7 +461,7 @@ impl Rule for EmptyVoiceRule {
     }
 
     fn default_level(&self) -> Level {
-        Level::Info
+        Level::Off
     }
 
     fn required_facts(&self) -> &'static [Fact] {
