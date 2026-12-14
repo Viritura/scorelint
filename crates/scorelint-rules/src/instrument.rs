@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -22,6 +22,12 @@ const TRANSPOSITION: &str = "instrument/transposition";
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 struct TranspositionOptions {
     instruments: BTreeMap<String, Vec<Transposition>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct TransposedKeyOptions {
+    allow_no_key_for: BTreeSet<String>,
 }
 
 #[cfg(test)]
@@ -109,7 +115,11 @@ impl Rule for TransposedKeyRule {
     }
 
     fn default_level(&self) -> Level {
-        Level::Warning
+        Level::Off
+    }
+
+    fn validate_options(&self, options: &Value) -> Result<(), String> {
+        validate_typed::<TransposedKeyOptions>(options)
     }
 
     fn required_facts(&self) -> &'static [Fact] {
@@ -143,7 +153,14 @@ impl Rule for TransposedKeyRule {
                 continue;
             }
             result.examined += 1;
+            let options: TransposedKeyOptions = config.options(KEY, Some(&part.id));
+            let allow_no_key = config
+                .instrument(part)
+                .is_some_and(|(id, _)| options.allow_no_key_for.contains(id));
             for key in signatures {
+                if allow_no_key && key.written_fifths == 0 {
+                    continue;
+                }
                 let Some(concert) = key.concert_fifths else {
                     continue;
                 };
@@ -189,7 +206,7 @@ impl Rule for TranspositionRule {
     }
 
     fn default_level(&self) -> Level {
-        Level::Warning
+        Level::Off
     }
 
     fn required_facts(&self) -> &'static [Fact] {
@@ -241,13 +258,9 @@ impl Rule for TranspositionRule {
                 part.location.clone(),
             );
             finding.assumptions.push(source.to_owned());
-            finding.assumptions.push(format!(
-                "standard transposition from the {} preset or configuration",
-                config
-                    .preset
-                    .as_deref()
-                    .unwrap_or(scorelint_core::presets::DEFAULT)
-            ));
+            finding
+                .assumptions
+                .push("standard transposition from the active preset or configuration".to_owned());
             result.findings.push(finding);
         }
         result
@@ -297,6 +310,47 @@ mod tests {
         };
         assert_eq!(count("{}"), 1);
         assert_eq!(count(r#"{"preset": "brass-band"}"#), 0);
+    }
+
+    #[test]
+    fn traditional_preset_accepts_historical_horn_transposition_and_no_key() {
+        use crate::{analyze, test_support};
+        use scorelint_core::model::{Instrument, InstrumentSource, KeySignature, SourceLocation};
+
+        let mut measure = test_support::measure(0, Vec::new());
+        measure.key_signatures.push(KeySignature {
+            staff: 1,
+            start: scorelint_core::Time::from_integer(0),
+            written_fifths: 0,
+            concert_fifths: Some(0),
+            implicit: false,
+            location: SourceLocation::new("horn/key"),
+        });
+        let mut horn = test_support::part("horn", vec![measure]);
+        horn.instrument = Some(Instrument {
+            sound_id: "brass.french-horn".to_owned(),
+            source: InstrumentSource::Explicit,
+        });
+        horn.transposition = Some(interval(-1, -2));
+        let mut score = test_support::score(vec![horn]);
+        let check = |score: &Score, preset: &str| {
+            let config = Config {
+                extends: Some(vec![format!("scorelint:{preset}")]),
+                ..Config::default()
+            };
+            analyze(score, &config).unwrap().findings
+        };
+        let modern = check(&score, "orchestral-modern");
+        assert!(modern
+            .iter()
+            .any(|finding| finding.rule_id == TRANSPOSITION));
+        assert!(modern.iter().any(|finding| finding.rule_id == KEY));
+        assert!(check(&score, "orchestral-traditional").is_empty());
+
+        score.parts[0].measures[0].key_signatures[0].written_fifths = 1;
+        assert!(check(&score, "orchestral-traditional")
+            .iter()
+            .any(|finding| finding.rule_id == KEY));
     }
 
     #[test]

@@ -23,6 +23,11 @@ deterministic given its inputs, but the policy itself is not a universal musical
 law. Playability analyses need explicit assumptions and must not present a
 performer-dependent judgment as a definite error.
 
+In the recommended preset, `warning` means the notation is probably wrong,
+and `info` flags a convention an engraver may intentionally break. A project
+or a house-style preset can choose a stricter level for its own conventions.
+Leave checks off by default when published practice has no consistent baseline.
+
 The prototype emits findings and some semantic suggestions; it has no source
 writer. Automatic fixes are not promised by the mode or priority. A future fix
 must preserve the intended music and be safe for the source format.
@@ -163,7 +168,7 @@ sequence-order assumption enables these checks for MNX with partial coverage.
 | `dynamics/entry` | Defer until a useful, low-noise definition of an entry needing a dynamic exists | DYN, DUR | deferred | deferred |
 | `dynamics/hairpin-direction` | Consider a suggestion only with comparable explicit start and end dynamics; a hairpin need not have an explicit target | DYN | suggestion | P3 |
 | `articulation/notation` | Defer until a specific observable conflict is defined; staccato marks and augmentation dots are different and may coexist | ART, TIE | deferred | deferred |
-| `slur/tie-interaction` | Warn when an authored phrase slur ends before its target note's tie chain; exempt grace-to-principal slurs and allow intentional exceptions | SLUR, TIE | suggestion | prototype; MNX endpoints and conservative move proposals |
+| `slur/tie-interaction` | Check whether an authored phrase slur ends on the first or last note of a tie chain, as configured; exempt grace-to-principal slurs | SLUR, TIE | house-style check | MNX only; off by default, enabled in `orchestral-modern` |
 | `technique/state-consistency` | Defer until specific contradictory marks are defined; no cancellation is required at a section boundary or the end of a movement | TECH | deferred | deferred |
 
 Playback settings are out of scope for portable notation linting because

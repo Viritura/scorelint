@@ -119,8 +119,12 @@ fn overlay_rules(base: &mut BTreeMap<String, RuleSetting>, later: BTreeMap<Strin
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct Config {
     pub version: Option<u32>,
-    /// Ensemble conventions applied beneath this configuration. Defaults to
-    /// `orchestra`; see [`crate::presets`].
+    /// Ordered parent configs. The core resolves built-in names; file-based
+    /// hosts must resolve local paths relative to the declaring file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extends: Option<Vec<String>>,
+    /// Legacy ensemble preset selector.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
     pub rules: BTreeMap<String, RuleSetting>,
     pub parts: BTreeMap<String, PartConfig>,
@@ -180,8 +184,12 @@ pub enum ConfigError {
     InvalidPart { part: String, message: String },
     #[error("invalid ignore entry: {0}")]
     InvalidIgnore(String),
-    #[error("unknown preset {0:?}; expected orchestra, brass-band, or none")]
+    #[error("unknown preset {0:?}; see the built-in presets in the rule documentation")]
     UnknownPreset(String),
+    #[error("cannot resolve local configuration {0:?} without a file-based configuration loader")]
+    LocalExtension(String),
+    #[error("configuration cannot specify both extends and the legacy preset field")]
+    ConflictingParents,
     #[error("invalid options for rule {rule:?}{scope}: {message}")]
     InvalidOptions {
         rule: String,
@@ -196,8 +204,9 @@ impl Config {
         if later.version.is_some() {
             self.version = later.version;
         }
-        if later.preset.is_some() {
+        if later.preset.is_some() || later.extends.is_some() {
             self.preset = later.preset;
+            self.extends = later.extends;
         }
         overlay_rules(&mut self.rules, later.rules);
         self.plugins.extend(later.plugins);
@@ -226,13 +235,43 @@ impl Config {
         }
     }
 
-    /// The preset's conventions with this configuration layered on top.
+    /// Explicit parents, or `None` to use the host's default bundle.
+    pub fn parents(&self) -> Result<Option<Vec<String>>, ConfigError> {
+        match (&self.extends, self.preset.as_deref()) {
+            (Some(_), Some(_)) => Err(ConfigError::ConflictingParents),
+            (Some(parents), None) => Ok(Some(parents.clone())),
+            (None, None) => Ok(None),
+            (None, Some(name)) => {
+                let mut parents = vec!["scorelint:recommended".to_owned()];
+                match name {
+                    "none" => {}
+                    "orchestra" | "brass-band" => parents.push(format!("scorelint:{name}")),
+                    _ => return Err(ConfigError::UnknownPreset(name.to_owned())),
+                }
+                Ok(Some(parents))
+            }
+        }
+    }
+
+    /// Compose built-in parents with this configuration layered on top.
     pub fn effective(&self) -> Result<Config, ConfigError> {
-        let name = self.preset.as_deref().unwrap_or(crate::presets::DEFAULT);
-        let mut config = crate::presets::preset(name)
-            .ok_or_else(|| ConfigError::UnknownPreset(name.to_owned()))?;
-        config.overlay(self.clone());
-        config.preset = Some(name.to_owned());
+        let mut config = Config::default();
+        for parent in self
+            .parents()?
+            .unwrap_or_else(|| vec![format!("scorelint:{}", crate::presets::DEFAULT)])
+        {
+            let name = parent
+                .strip_prefix("scorelint:")
+                .ok_or_else(|| ConfigError::LocalExtension(parent.clone()))?;
+            config.overlay(
+                crate::presets::preset(name)
+                    .ok_or_else(|| ConfigError::UnknownPreset(parent.clone()))?,
+            );
+        }
+        let mut local = self.clone();
+        local.preset = None;
+        local.extends = Some(Vec::new());
+        config.overlay(local);
         Ok(config)
     }
 

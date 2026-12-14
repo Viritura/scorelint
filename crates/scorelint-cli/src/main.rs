@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use scorelint_core::{
     analyze_with_rules, Confidence, CoverageStatus, Report, Rule, Score, Severity,
 };
@@ -25,9 +25,13 @@ enum Format {
 #[derive(Parser)]
 #[command(
     version,
+    subcommand_negates_reqs = true,
+    args_conflicts_with_subcommands = true,
     about = "Analyze musical content in MNX, MusicXML, MuseScore 4.4+, and Dorico scores"
 )]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// Scores or directories to analyze (.mnx, .musicxml, .xml, .mxl, .mscz,
     /// .mscx, or .dorico). Directories are searched recursively.
     #[arg(required = true, value_name = "SCORE")]
@@ -35,6 +39,9 @@ struct Args {
     /// Select a project configuration instead of searching parent directories.
     #[arg(short, long, value_name = "JSON")]
     config: Option<PathBuf>,
+    /// Extend a built-in preset (scorelint:NAME) or local JSON config. Repeat to compose.
+    #[arg(long = "extends", value_name = "PRESET_OR_PATH")]
+    extensions: Vec<String>,
     /// Ignore score-specific sidecars.
     #[arg(long)]
     no_sidecar: bool,
@@ -60,6 +67,19 @@ struct Args {
     /// Print the parsed analysis model as JSON instead of analyzing it.
     #[arg(long, hide = true)]
     dump_model: bool,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create a scorelint.json file in the current directory.
+    Init {
+        /// Built-in preset to reference.
+        #[arg(long, default_value = scorelint_core::presets::DEFAULT)]
+        preset: String,
+        /// Overwrite an existing scorelint.json.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -147,7 +167,12 @@ fn lint(path: &std::path::Path, args: &Args) -> Result<Option<FileReport>, Strin
         );
         return Ok(None);
     }
-    let config = configuration::load(path, args.config.as_deref(), !args.no_sidecar)?;
+    let config = configuration::load(
+        path,
+        args.config.as_deref(),
+        !args.no_sidecar,
+        &args.extensions,
+    )?;
     let (rules, config) = rule_selection::select(builtin_rules(), config, &args.rules)?;
     let rules: Vec<&dyn Rule> = rules.iter().map(|rule| rule.as_ref()).collect();
     let mut report =
@@ -200,6 +225,10 @@ fn fails(report: &Report, strict: bool) -> bool {
 /// A score that cannot be read or analyzed is reported, and the remaining
 /// scores are still analyzed; the run then exits with status 2.
 fn run(args: Args) -> Result<ExitCode, String> {
+    if let Some(Command::Init { preset, force }) = &args.command {
+        configuration::init(preset, *force)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let paths = discovery::expand(&args.scores)?;
     let mut files = Vec::new();
     let mut errors = 0;

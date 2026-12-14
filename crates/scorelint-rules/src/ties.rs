@@ -56,7 +56,7 @@ impl Rule for TiePitchRule {
     }
 
     fn default_level(&self) -> Level {
-        Level::Warning
+        Level::Off
     }
 
     fn required_facts(&self) -> &'static [Fact] {

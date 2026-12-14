@@ -13,7 +13,7 @@ A rule setting is either a level or an object with a level and options:
 ```json
 {
   "version": 1,
-  "preset": "orchestra",
+  "extends": ["scorelint:default"],
   "rules": {
     "spelling/chromatic-direction": { "level": "info", "options": { "minLength": 5 } }
   },
@@ -27,16 +27,13 @@ A rule setting is either a level or an object with a level and options:
 }
 ```
 
-Options are layered: rule defaults, then the preset, then project and score
+Options are layered: rule defaults, then inherited presets, then project and score
 configuration, then part overrides. Objects merge key by key, and other
 values replace earlier ones. Each rule validates its options; unknown options,
 wrong types, and options on rules without options are errors.
 
-| Preset | Conventions |
-| --- | --- |
-| `orchestra` (default) | Orchestral clef conventions for strings, brass, and bassoon; orchestral transpositions |
-| `brass-band` | British brass band: tenor trombones and euphoniums in treble clef, transposed in B-flat |
-| `none` | No instrument conventions; instrument rules check only explicit configuration |
+See the [configuration guide](../README.md#configuration) for the preset list
+and how to combine presets.
 
 ## Structure
 
@@ -85,7 +82,9 @@ each `{ "diatonic": n, "chromatic": n }` from written to concert pitch.
 ### `instrument/transposed-key` and `orchestral/range`
 
 These keep their prototype behavior. Disable `instrument/transposed-key` for
-polytonal works. Ranges remain configurable per part.
+polytonal works. `allowNoKeyFor` lets selected instrument sound IDs use a
+written key with no sharps or flats, whether implicit or explicit. Ranges
+remain configurable per part.
 
 MuseScore stores written keys of transposing staves only for scores saved in
 transposed view. The reader takes the pitch display from `score_style.mss` in a
@@ -99,20 +98,21 @@ coverage.
 
 ## Notation
 
-### `slur/tie-interaction` (suggestion, warning)
+### `slur/tie-interaction` (house-style check, off by default)
 
-- **Finding:** an authored phrase slur ends on the first or middle note of a
-  tie chain. Phrase slurs normally include the complete tied duration of their
-  final note, but intentional exceptions and older editions may differ.
-- **Non-finding:** an untied final note, a slur reaching the last tied note,
-  or a grace-to-principal slur.
+- **Finding:** an authored phrase slur ends on a tied note other than the one
+  selected by `endpoint`. Choose `tie-start` for the first tied note or
+  `tie-end` for the last. Editions vary; only use this check to enforce a house
+  style. The `orchestral-modern` preset enables `tie-end` at `warning`.
+- **Non-finding:** an untied target, a slur ending on the chosen tied note, or
+  a grace-to-principal slur.
 - **Unavailable:** readers other than MNX do not yet supply authored slurs.
   Unresolved endpoints and incomplete, branching, backward, or nonordinary
   tie chains are reported as incomplete coverage, not guessed.
 
 MNX `endNote` selects a particular note of the `target` event. Without it, a
 chord with a continuing tied note produces a low-confidence review advisory,
-never a move proposal. An unambiguous endpoint with a complete ordinary
+never a move proposal. With `tie-end`, an unambiguous endpoint with a complete ordinary
 forward tie chain produces a `moveSlurEnd` semantic suggestion containing the
 slur location, final event `target`, and final `endNote` locations. A host may
 offer that proposal as an explicit quick fix; Scorelint has no source writer

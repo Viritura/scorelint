@@ -143,7 +143,7 @@ impl Rule for MidBarRule {
     }
 
     fn default_level(&self) -> Level {
-        Level::Info
+        Level::Off
     }
 
     fn required_facts(&self) -> &'static [Fact] {
@@ -256,7 +256,7 @@ impl Rule for BeamRule {
     }
 
     fn default_level(&self) -> Level {
-        Level::Info
+        Level::Off
     }
 
     fn required_facts(&self) -> &'static [Fact] {
