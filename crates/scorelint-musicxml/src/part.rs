@@ -676,6 +676,7 @@ pub fn parse(
         glissandi: Vec::new(),
         ties: Vec::new(),
         slurs: None,
+        shares_staff: false,
     };
     for (measure_index, raw) in children(node, "measure").enumerate() {
         let number = raw
@@ -684,9 +685,13 @@ pub fn parse(
             .ok_or_else(|| invalid(raw, "measure requires a number"))?
             .to_owned();
         let measure_selector = format!("{part_selector}/measure[{}]", measure_index + 1);
+        let mut measure_location = location(raw, measure_selector.clone(), id);
+        measure_location.measure = Some(number.clone());
+        measure_location.measure_index = Some(measure_index);
         let mut measure = Measure {
             index: measure_index,
             number,
+            location: Some(measure_location),
             meter: state.meter.clone(),
             written_key_fifths: if state.unknown_written {
                 None

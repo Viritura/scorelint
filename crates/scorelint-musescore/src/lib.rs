@@ -417,6 +417,7 @@ fn merge(
         .map(|(index, number)| Measure {
             index,
             number: number.clone(),
+            location: None,
             meter: None,
             written_key_fifths: None,
             key_signatures: Vec::new(),
@@ -484,5 +485,6 @@ fn merge(
         glissandi: Vec::new(),
         ties: Vec::new(),
         slurs: None,
+        shares_staff: false,
     }
 }

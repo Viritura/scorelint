@@ -27,6 +27,7 @@ pub fn part(id: &str, measures: Vec<Measure>) -> Part {
         glissandi: Vec::new(),
         ties: Vec::new(),
         slurs: None,
+        shares_staff: false,
     };
     for measure in &mut part.measures {
         for event in &mut measure.events {
@@ -43,6 +44,7 @@ pub fn measure(index: usize, events: Vec<Event>) -> Measure {
     Measure {
         index,
         number: (index + 1).to_string(),
+        location: None,
         meter: Some(Meter {
             count: 4,
             unit: 4,

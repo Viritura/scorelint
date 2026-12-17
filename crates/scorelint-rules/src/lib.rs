@@ -1,5 +1,6 @@
 //! Built-in rules implemented exclusively through Scorelint's public API.
 
+mod blank_measures;
 mod clefs;
 mod instrument;
 mod range;
@@ -15,6 +16,7 @@ mod voices;
 
 use scorelint_core::{analyze_with_rules, AnalysisError, Config, Report, Rule, Score};
 
+pub use blank_measures::BlankMeasureRule;
 pub use clefs::ClefRule;
 pub use instrument::{TransposedKeyRule, TranspositionRule};
 pub use range::RangeRule;
@@ -45,6 +47,7 @@ pub fn builtin_rules() -> Vec<Box<dyn Rule>> {
         Box::new(SecondaryWithoutPrimaryRule),
         Box::new(EmptyVoiceRule),
         Box::new(StrayRestRule),
+        Box::new(BlankMeasureRule),
     ]
 }
 

@@ -135,6 +135,14 @@ pub struct Part {
     /// None when the reader does not supply authored slur endpoints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slurs: Option<Vec<Slur>>,
+    /// Whether a layout draws this part on a staff together with another
+    /// part, as for a player's doubling instrument or condensed parts.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shares_staff: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Concert pitch minus written pitch.
@@ -178,6 +186,9 @@ pub struct KeySignature {
 pub struct Measure {
     pub index: usize,
     pub number: String,
+    /// The measure in the source, when the reader can address it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<SourceLocation>,
     /// Time signature inherited at the beginning of the measure.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meter: Option<Meter>,

@@ -59,6 +59,7 @@ fn recommended() -> Config {
         "slur/tie-interaction",
         "orchestral/string-stops",
         "orchestral/trombone-glissando",
+        "voice/blank-measure",
     ] {
         config.rules.insert(id.to_owned(), Level::Off.into());
     }

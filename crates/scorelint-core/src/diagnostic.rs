@@ -92,7 +92,7 @@ pub fn corroborate(findings: &mut [Finding]) {
         SemanticEdit::Respell {
             location, written, ..
         } => Some((location.selector.clone(), written.to_string())),
-        SemanticEdit::MoveSlurEnd { .. } => None,
+        SemanticEdit::MoveSlurEnd { .. } | SemanticEdit::FillMeasureRests { .. } => None,
     };
     let keys: Vec<_> = findings.iter().map(key).collect();
     let mut rules_by_edit: BTreeMap<&(String, String), BTreeSet<&str>> = BTreeMap::new();
@@ -157,6 +157,12 @@ pub enum SemanticEdit {
         location: SourceLocation,
         written: Pitch,
         sounding_midi: i16,
+    },
+    /// Explicit proposal to give each listed blank measure a whole-measure
+    /// rest on `staff`, never an automatic source rewrite.
+    FillMeasureRests {
+        staff: u32,
+        measures: Vec<SourceLocation>,
     },
 }
 

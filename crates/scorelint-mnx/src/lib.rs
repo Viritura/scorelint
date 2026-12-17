@@ -576,6 +576,7 @@ fn parse_part(
         glissandi: Vec::new(),
         ties: Vec::new(),
         slurs: Some(Vec::new()),
+        shares_staff: false,
     };
     let mut pending_beams = Vec::new();
     for (measure_index, (raw_measure, global)) in raw_measures.iter().zip(globals).enumerate() {
@@ -642,9 +643,14 @@ fn parse_part(
                 );
             }
         }
+        let mut measure_location = SourceLocation::new(&measure_path);
+        measure_location.part_id = Some(part_id.clone());
+        measure_location.measure = Some(global.number.clone());
+        measure_location.measure_index = Some(measure_index);
         let mut measure = Measure {
             index: measure_index,
             number: global.number.clone(),
+            location: Some(measure_location),
             meter: if local_meter {
                 None
             } else {
@@ -778,6 +784,43 @@ fn parse_part(
     Ok((part, pending.limitations))
 }
 
+/// IDs of parts that some layout draws on a staff with another part. Layouts
+/// only affect presentation here, so malformed entries are ignored.
+fn shared_staff_parts(root: &Value) -> BTreeSet<&str> {
+    fn visit<'a>(node: &'a Value, shared: &mut BTreeSet<&'a str>) {
+        match node {
+            Value::Array(items) => items.iter().for_each(|item| visit(item, shared)),
+            Value::Object(map) => {
+                if map.get("type").and_then(Value::as_str) == Some("staff") {
+                    let parts: BTreeSet<&str> = map
+                        .get("sources")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|source| source.get("part").and_then(Value::as_str))
+                        .collect();
+                    if parts.len() > 1 {
+                        shared.extend(parts);
+                    }
+                }
+                if let Some(content) = map.get("content") {
+                    visit(content, shared);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut shared = BTreeSet::new();
+    if let Some(layouts) = root.get("layouts") {
+        for layout in layouts.as_array().into_iter().flatten() {
+            if let Some(content) = layout.get("content") {
+                visit(content, &mut shared);
+            }
+        }
+    }
+    shared
+}
+
 /// Parse the MNX version 1 subset. Unsupported constructs are reported as limitations.
 pub fn parse(input: &str) -> Result<Score> {
     let root: Value = serde_json::from_str(input)?;
@@ -817,9 +860,11 @@ pub fn parse(input: &str) -> Result<Score> {
             });
         }
     }
+    let shared = shared_staff_parts(&root);
     let mut ids = BTreeSet::new();
     for (index, raw) in raw_parts.iter().enumerate() {
-        let (part, part_limits) = parse_part(raw, index, &globals)?;
+        let (mut part, part_limits) = parse_part(raw, index, &globals)?;
+        part.shares_staff = shared.contains(part.id.as_str());
         if !ids.insert(part.id.clone()) {
             return Err(invalid(
                 &part.location.selector,

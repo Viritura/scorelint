@@ -482,6 +482,7 @@ pub(crate) fn build(
             Measure {
                 index,
                 number: (index + 1).to_string(),
+                location: None,
                 meter: bar.meter.clone(),
                 written_key_fifths: if input.info.unpitched { None } else { key },
                 key_signatures: Vec::new(),
@@ -554,6 +555,7 @@ pub(crate) fn build(
             glissandi: Vec::new(),
             ties: Vec::new(),
             slurs: None,
+            shares_staff: false,
         },
         notes,
         glissandi,
