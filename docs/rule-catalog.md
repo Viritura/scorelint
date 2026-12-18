@@ -28,9 +28,12 @@ and `info` flags a convention an engraver may intentionally break. A project
 or a house-style preset can choose a stricter level for its own conventions.
 Leave checks off by default when published practice has no consistent baseline.
 
-The prototype emits findings and some semantic suggestions; it has no source
-writer. Automatic fixes are not promised by the mode or priority. A future fix
-must preserve the intended music and be safe for the source format.
+The prototype emits findings and semantic suggestions. Rules never write;
+`scorelint fix` hands proposals to a format writer, which re-checks each target
+against the current source and applies only what it can do safely. The only
+writer so far is MNX `fillMeasureRests`. Automatic fixes are not promised by
+the mode or priority. A fix must preserve the intended music and be safe for
+the source format.
 
 ## What makes a useful rule?
 

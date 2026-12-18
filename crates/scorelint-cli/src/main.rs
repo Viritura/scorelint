@@ -1,11 +1,12 @@
 mod configuration;
 mod discovery;
 mod external_rules;
+mod fix;
 mod output;
 mod rule_selection;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -36,6 +37,25 @@ struct Args {
     /// .mscx, or .dorico). Directories are searched recursively.
     #[arg(required = true, value_name = "SCORE")]
     scores: Vec<PathBuf>,
+    #[command(flatten)]
+    analysis: Analysis,
+    /// Return a nonzero status when any enabled rule is partially or not checked.
+    #[arg(long)]
+    strict: bool,
+    /// Select the output representation.
+    #[arg(short, long, value_enum, default_value_t = Format::Text)]
+    format: Format,
+    /// Show full finding details in text output. JSON and SARIF are unchanged.
+    #[arg(short, long)]
+    verbose: bool,
+    /// Print the parsed analysis model as JSON instead of analyzing it.
+    #[arg(long, hide = true)]
+    dump_model: bool,
+}
+
+/// Options that choose which rules run and how, shared by linting and fixing.
+#[derive(clap::Args)]
+struct Analysis {
     /// Select a project configuration instead of searching parent directories.
     #[arg(short, long, value_name = "JSON")]
     config: Option<PathBuf>,
@@ -52,21 +72,9 @@ struct Args {
     /// Execute configured external commands. Only use with trusted configuration.
     #[arg(long)]
     allow_plugins: bool,
-    /// Return a nonzero status when any enabled rule is partially or not checked.
-    #[arg(long)]
-    strict: bool,
-    /// Select the output representation.
-    #[arg(short, long, value_enum, default_value_t = Format::Text)]
-    format: Format,
-    /// Show full finding details in text output. JSON and SARIF are unchanged.
-    #[arg(short, long)]
-    verbose: bool,
     /// Hide findings whose rule rates them below this confidence.
     #[arg(long, value_enum, value_name = "LEVEL")]
     min_confidence: Option<MinConfidence>,
-    /// Print the parsed analysis model as JSON instead of analyzing it.
-    #[arg(long, hide = true)]
-    dump_model: bool,
 }
 
 #[derive(Subcommand)]
@@ -79,6 +87,19 @@ enum Command {
         /// Overwrite an existing scorelint.json.
         #[arg(long)]
         force: bool,
+    },
+    /// Apply the edits that enabled rules propose, where a writer for the
+    /// score's format can apply them safely. Currently only MNX
+    /// `fillMeasureRests` edits are written.
+    Fix {
+        /// Scores or directories to fix. Directories are searched recursively.
+        #[arg(required = true, value_name = "SCORE")]
+        scores: Vec<PathBuf>,
+        #[command(flatten)]
+        analysis: Analysis,
+        /// Show the changes that would be made without writing any file.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -156,8 +177,42 @@ fn parse(path: &std::path::Path, source: &[u8]) -> Result<Score, String> {
     }
 }
 
+/// Run the selected rules over a parsed score, applying ignores and the
+/// confidence floor.
+fn analyze(path: &Path, score: &Score, analysis: &Analysis) -> Result<Report, String> {
+    let config = configuration::load(
+        path,
+        analysis.config.as_deref(),
+        !analysis.no_sidecar,
+        &analysis.extensions,
+    )?;
+    let (rules, config) = rule_selection::select(builtin_rules(), config, &analysis.rules)?;
+    let rules: Vec<&dyn Rule> = rules.iter().map(|rule| rule.as_ref()).collect();
+    let mut report =
+        analyze_with_rules(score, &config, &rules).map_err(|error| error.to_string())?;
+    if analysis.allow_plugins {
+        external_rules::run(score, &config, &mut report)?;
+    } else {
+        scorelint_core::plugin::mark_unavailable(
+            score,
+            &config,
+            &mut report,
+            "External rules require explicit --allow-plugins trust",
+        );
+    }
+    scorelint_core::rules::apply_ignores(score, &config, &mut report);
+    if let Some(floor) = analysis.min_confidence.map(Confidence::from) {
+        let before = report.findings.len();
+        report
+            .findings
+            .retain(|finding| finding.confidence.is_none_or(|level| level >= floor));
+        report.below_min_confidence += before - report.findings.len();
+    }
+    Ok(report)
+}
+
 /// Analyze one score, or print its model when `--dump-model` is set.
-fn lint(path: &std::path::Path, args: &Args) -> Result<Option<FileReport>, String> {
+fn lint(path: &Path, args: &Args) -> Result<Option<FileReport>, String> {
     let source = fs::read(path).map_err(|error| format!("cannot read: {error}"))?;
     let score = parse(path, &source)?;
     if args.dump_model {
@@ -167,34 +222,7 @@ fn lint(path: &std::path::Path, args: &Args) -> Result<Option<FileReport>, Strin
         );
         return Ok(None);
     }
-    let config = configuration::load(
-        path,
-        args.config.as_deref(),
-        !args.no_sidecar,
-        &args.extensions,
-    )?;
-    let (rules, config) = rule_selection::select(builtin_rules(), config, &args.rules)?;
-    let rules: Vec<&dyn Rule> = rules.iter().map(|rule| rule.as_ref()).collect();
-    let mut report =
-        analyze_with_rules(&score, &config, &rules).map_err(|error| error.to_string())?;
-    if args.allow_plugins {
-        external_rules::run(&score, &config, &mut report)?;
-    } else {
-        scorelint_core::plugin::mark_unavailable(
-            &score,
-            &config,
-            &mut report,
-            "External rules require explicit --allow-plugins trust",
-        );
-    }
-    scorelint_core::rules::apply_ignores(&score, &config, &mut report);
-    if let Some(floor) = args.min_confidence.map(Confidence::from) {
-        let before = report.findings.len();
-        report
-            .findings
-            .retain(|finding| finding.confidence.is_none_or(|level| level >= floor));
-        report.below_min_confidence += before - report.findings.len();
-    }
+    let report = analyze(path, &score, &args.analysis)?;
     let beats = report
         .findings
         .iter()
@@ -228,6 +256,14 @@ fn run(args: Args) -> Result<ExitCode, String> {
     if let Some(Command::Init { preset, force }) = &args.command {
         configuration::init(preset, *force)?;
         return Ok(ExitCode::SUCCESS);
+    }
+    if let Some(Command::Fix {
+        scores,
+        analysis,
+        dry_run,
+    }) = &args.command
+    {
+        return fix::run(&discovery::expand(scores)?, analysis, *dry_run);
     }
     let paths = discovery::expand(&args.scores)?;
     let mut files = Vec::new();

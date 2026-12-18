@@ -135,7 +135,7 @@ fn beat_label(meter: &Meter, offset: Time) -> Option<String> {
     }
 }
 
-fn compact_location(location: &SourceLocation, beat: Option<String>) -> String {
+pub fn compact_location(location: &SourceLocation, beat: Option<String>) -> String {
     let mut fields = Vec::new();
     if let Some(part) = &location.part_id {
         fields.push(format!("part {part}"));
