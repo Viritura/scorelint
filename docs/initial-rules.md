@@ -115,8 +115,9 @@ chord with a continuing tied note produces a low-confidence review advisory,
 never a move proposal. With `tie-end`, an unambiguous endpoint with a complete ordinary
 forward tie chain produces a `moveSlurEnd` semantic suggestion containing the
 slur location, final event `target`, and final `endNote` locations. A host may
-offer that proposal as an explicit quick fix; `scorelint fix` has no writer for
-it yet and reports it as skipped. Proposals require IDs for
+offer that proposal as an explicit quick fix; `scorelint fix` applies it to MNX
+after re-checking that the slur still ends on a note tied through to the new
+end. Proposals require IDs for
 the final event and note, and are withheld when relevant reader limitations
 leave the chain uncertain. As with other rules, severity and disabling can be
 configured globally or per part.
@@ -161,6 +162,10 @@ confidence and `-` lowered it. The signals are:
 - whether the part is a harp, whose spelling follows pedal settings that
   Scorelint does not model;
 - whether another spelling rule independently proposes the same respelling.
+
+When the sounding pitch is known, a suggestion carries a `respell` edit that
+`scorelint fix` applies to MNX and MusicXML after re-checking that the note
+still sounds the same pitch.
 
 Set `minConfidence` on a rule or part to hide weaker findings, for example
 `"spelling/melodic-interval": { "minConfidence": "medium" }`. The CLI flag
@@ -248,8 +253,8 @@ visible.
 - **Fix proposal:** a `fillMeasureRests` semantic edit naming the staff and
   every measure of the run. A host or script may apply it as a whole-measure
   rest per measure, such as an MNX `fullMeasure` sequence. `scorelint fix`
-  does this for MNX after re-checking that each measure is still blank; other
-  formats have no writer yet.
+  does this for MNX and uncompressed MusicXML after re-checking that each
+  measure is still blank; other formats have no writer yet.
 - **Report only:** a run of at most `cueGapMeasures` measures (default 4; 0
   disables this) that follows rests and leads into notes on the same staff,
   while no other staff of the part has content. Editions often print cue notes

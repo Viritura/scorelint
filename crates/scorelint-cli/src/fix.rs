@@ -72,14 +72,32 @@ fn fix_file(path: &Path, analysis: &Analysis, dry_run: bool) -> Result<(), Strin
         .filter_map(|finding| finding.suggestion.as_ref()?.edit.clone())
         .collect();
     println!("{} ({})", path.display(), report.source_format);
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let rewrite = if edits.is_empty() {
         None
-    } else if report.source_format == "mnx" {
-        Some(scorelint_mnx::fix::apply(text(&source)?, &edits).map_err(|error| error.to_string())?)
     } else {
-        Some(Rewrite {
-            source: source.clone(),
-            changes: unsupported(&edits, &report.source_format),
+        Some(match extension.as_str() {
+            "mnx" => {
+                scorelint_mnx::fix::apply(text(&source)?, &edits).map_err(|e| e.to_string())?
+            }
+            "musicxml" | "xml" => {
+                scorelint_musicxml::fix::apply(text(&source)?, &edits).map_err(|e| e.to_string())?
+            }
+            _ => Rewrite {
+                source: source.clone(),
+                changes: unsupported(
+                    &edits,
+                    if extension == "mxl" {
+                        "compressed MusicXML (.mxl)"
+                    } else {
+                        &report.source_format
+                    },
+                ),
+            },
         })
     };
     let applied = rewrite.as_ref().map_or(0, Rewrite::applied);

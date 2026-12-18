@@ -665,7 +665,7 @@ fn directories_are_searched_and_unreadable_scores_do_not_stop_the_run() {
 }
 
 #[test]
-fn fix_previews_with_dry_run_then_writes_only_supported_edits() {
+fn fix_previews_with_dry_run_then_writes_mnx_and_musicxml() {
     let directory = TempDir::new().unwrap();
     let root = directory.path();
     fs::write(
@@ -712,8 +712,12 @@ fn fix_previews_with_dry_run_then_writes_only_supported_edits() {
     // The blank bar 2 before an entrance may be an omitted cue, so it has no edit.
     assert!(preview.contains("1 findings without a proposed edit were left for review"));
     assert!(preview.contains("1 changes would be applied, 0 skipped"));
-    assert!(preview.contains("no writer for musicxml sources yet"));
+    assert!(preview.contains("Would apply [voice/blank-measure] part P1, bar 2"));
     assert_eq!(fs::read_to_string(root.join("score.mnx")).unwrap(), mnx);
+    assert_eq!(
+        fs::read_to_string(root.join("score.musicxml")).unwrap(),
+        musicxml
+    );
 
     let applied = fix(&[]);
     assert!(applied.contains("1 changes applied, 0 skipped"));
@@ -726,7 +730,10 @@ fn fix_previews_with_dry_run_then_writes_only_supported_edits() {
     );
     assert_eq!(
         fs::read_to_string(root.join("score.musicxml")).unwrap(),
-        musicxml
+        musicxml.replace(
+            r#"<measure number="2"></measure>"#,
+            r#"<measure number="2"><note><rest measure="yes"/><duration>4</duration><voice>1</voice></note></measure>"#
+        )
     );
 
     let lint = Command::new(env!("CARGO_BIN_EXE_scorelint"))

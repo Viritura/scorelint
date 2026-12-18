@@ -165,7 +165,8 @@ pub enum SemanticEdit {
         sounding_midi: i16,
     },
     /// Proposal to give each listed blank measure a whole-measure rest on
-    /// `staff`. The MNX writer applies it to measures that are still blank.
+    /// `staff`. The MNX and MusicXML writers apply it to measures that are
+    /// still blank.
     FillMeasureRests {
         staff: u32,
         measures: Vec<SourceLocation>,

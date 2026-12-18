@@ -1,6 +1,7 @@
 //! Read partwise MusicXML into Scorelint's format-independent model.
 
 mod container;
+pub mod fix;
 mod part;
 mod xml;
 
@@ -27,6 +28,8 @@ pub enum MusicXmlError {
     },
     #[error("invalid compressed MusicXML: {0}")]
     Archive(String),
+    #[error("cannot apply fixes: {0}")]
+    Fix(String),
 }
 
 type Result<T> = std::result::Result<T, MusicXmlError>;
