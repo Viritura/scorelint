@@ -72,13 +72,9 @@ fn unknown_measures(score: &Score, part: &Part) -> Option<Vec<bool>> {
         {
             continue;
         }
-        match limitation.location.as_ref().and_then(|l| l.measure_index) {
-            Some(index) => {
-                if let Some(slot) = unknown.get_mut(index) {
-                    *slot = true;
-                }
-            }
-            None => return None,
+        let index = limitation.location.as_ref().and_then(|l| l.measure_index)?;
+        if let Some(slot) = unknown.get_mut(index) {
+            *slot = true;
         }
     }
     Some(unknown)
