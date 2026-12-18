@@ -480,3 +480,41 @@ fn opening_note_must_show_compound_beat_unless_it_ends_on_a_boundary() {
     assert_eq!(findings(4, 4, four_four_dotted_half), 0);
     assert_eq!(findings(4, 4, four_four_dotted_rest), 1);
 }
+
+#[test]
+fn blank_measures_are_reported_except_on_staves_shared_by_parts() {
+    let input = r#"{
+      "mnx":{"version":1},
+      "global":{"measures":[{"time":{"count":4,"unit":4}},{},{}]},
+      "layouts":[{"id":"full","content":[
+        {"type":"staff","sources":[{"part":"flute"},{"part":"piccolo"}]},
+        {"type":"group","content":[{"type":"staff","sources":[{"part":"cello"}]}]}
+      ]}],
+      "parts":[
+        {"id":"flute","measures":[{"sequences":[{"content":[],"fullMeasure":{}}]},{"sequences":[]},{}]},
+        {"id":"piccolo","measures":[{"sequences":[]},{"sequences":[]},{"sequences":[]}]},
+        {"id":"cello","measures":[
+          {"sequences":[{"content":[],"fullMeasure":{}}]},
+          {"sequences":[]},
+          {"sequences":[{"content":[],"fullMeasure":{}}]}
+        ]}
+      ]
+    }"#;
+    let score = scorelint_mnx::parse(input).unwrap();
+    let shared: Vec<_> = score.parts.iter().map(|part| part.shares_staff).collect();
+    assert_eq!(shared, [true, true, false]);
+    let config: scorelint_core::Config =
+        serde_json::from_str(r#"{"rules":{"voice/blank-measure":"info"}}"#).unwrap();
+    let report = scorelint_rules::analyze(&score, &config).unwrap();
+    let findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.rule_id == "voice/blank-measure")
+        .collect();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].location.selector, "/parts/2/measures/1");
+    let edit = serde_json::to_value(&findings[0].suggestion.as_ref().unwrap().edit).unwrap();
+    assert_eq!(edit["kind"], "fillMeasureRests");
+    assert_eq!(edit["staff"], 1);
+    assert_eq!(edit["measures"][0]["selector"], "/parts/2/measures/1");
+}

@@ -152,6 +152,7 @@ Warnings and informational findings alone do not fail a command.
 | `voice/secondary-without-primary` | info | `minMeasures`, `assumeMnxSequenceOrder` | A secondary voice holding notes while voice 1 is empty for `minMeasures` consecutive measures (default 2). |
 | `voice/empty-voice` | info | | A voice containing only space beside notes on the same staff; some notation applications may still count it during multi-voice layout. |
 | `voice/stray-rest` | info | `assumeMnxSequenceOrder`, `duplicateRests` | Visible rests in a secondary voice that has no notes in the measure, rest-only voices of unrecorded visibility beside notes on the same staff, and secondary-voice rests that duplicate a visible rest in another voice at the same position and duration (`duplicateRests`, default true). |
+| `voice/blank-measure` | off | `cueGapMeasures` | A staff with no notes, rests, or space in one or more measures. Runs that may be omitted cues are reported without a fix; other runs carry a `fillMeasureRests` proposal. MNX and MusicXML only. |
 
 `checked`, `partial`, `notChecked`, and `disabled` are reported per rule.
 `checked` means the implemented subset was examined, not that every possible
@@ -178,6 +179,17 @@ MNX does not record whether a rest is actually rendered. Without voice order,
 with a sequence of notes, because the extra voice can fix the notes' stem
 directions even if its rests are hidden. It does not claim those rests are
 visible, and it does not report duplicate rests of unknown visibility.
+
+`voice/blank-measure` is off by default because a blank measure can be
+intentional. Enable it to find staves that print neither notes nor a rest in a
+measure, and to receive a `fillMeasureRests` proposal that a host or script can
+apply as whole-measure rests. Scorelint does not rewrite the score. A blank run
+of at most `cueGapMeasures` measures (default 4) that follows a rest and leads
+into an entrance is reported with low confidence and no fix, because an edition
+may print cue notes there that the source does not contain. Parts drawn on a
+staff shared with another part, such as an MNX layout staff for a player's
+doubling instruments or condensed parts, are not checked: their blank measures
+usually mark an instrument that is not playing.
 
 For example, to opt in both rules in a score's configuration:
 

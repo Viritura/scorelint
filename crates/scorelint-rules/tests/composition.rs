@@ -27,6 +27,7 @@ fn score() -> Score {
                     measures: Vec::new(),
                     glissandi: Vec::new(),
                     slurs: None,
+                    shares_staff: false,
                     ties: vec![Tie {
                         ordinary: true,
                         start_midi: Some(68),

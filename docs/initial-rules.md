@@ -239,6 +239,27 @@ default; set it to false to report only measures of rests. MNX does not record
 rendered rest visibility, so unknown-visibility rests are not reported as
 visible.
 
+### `voice/blank-measure` (suggestion, off)
+
+- **Finding:** one or more consecutive measures in which a staff has no notes,
+  rests, or space. Notes placed on it from another staff count as content. Each run is
+  one finding at its first measure, with the remaining measures as related
+  locations.
+- **Fix proposal:** a `fillMeasureRests` semantic edit naming the staff and
+  every measure of the run. A host or script may apply it as a whole-measure
+  rest per measure, such as an MNX `fullMeasure` sequence. Scorelint never
+  applies it.
+- **Report only:** a run of at most `cueGapMeasures` measures (default 4; 0
+  disables this) that follows rests and leads into notes on the same staff,
+  while no other staff of the part has content. Editions often print cue notes
+  before an entrance, so the blank may stand for cues the source omits, and a
+  rest would hide that.
+- **Non-finding:** an explicit whole-measure rest or any rest or space; parts
+  that a layout draws on a staff shared with another part, whose blank measures
+  usually mark an instrument that is not playing.
+- **Unavailable:** measures the reader could not represent, such as MNX
+  measure repeats; readers without measure locations (MuseScore and Dorico).
+
 ### `voice/empty-voice` (suggestion, info)
 
 - **Finding:** a voice contains only space events in a measure while another
