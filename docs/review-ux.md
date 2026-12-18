@@ -28,8 +28,10 @@ Selecting a finding navigates to the score location and shows:
 
 Before applying a suggestion, translate it to an editor transaction, validate
 it against the current score revision, and display a before/after preview.
-The current engine's suggestions are not source patches and are not yet safe
-automatic fixes. Applying a change must support the editor's normal undo.
+The current engine's suggestions are not source patches. The CLI's
+`scorelint fix` applies a few through format writers that re-check the source,
+but an editor still needs its own transaction and preview. Applying a change
+must support the editor's normal undo.
 
 Revision-bound sidecar ignores work in the CLI today but intentionally become
 unmatched after any source edit. For a live editor, design a durable musical

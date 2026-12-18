@@ -138,15 +138,21 @@ pub fn corroborate(findings: &mut [Finding]) {
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
     pub description: String,
-    /// A semantic proposal, not an instruction to rewrite the source automatically.
+    /// A semantic proposal. Analysis never rewrites the source; an explicit
+    /// fix run hands the proposal to a format-specific writer, which applies
+    /// it only after re-checking the current source.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<SemanticEdit>,
 }
 
+/// A proposed change in musical terms. Rules emit these; a writer for the
+/// source format decides whether each one can safely be applied (see
+/// [`crate::fix`]). Kinds without a writer for a format are reported as
+/// skipped.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SemanticEdit {
-    /// Explicit proposal for a host, never an automatic source rewrite.
+    /// Proposal for a host to end the slur on `target` instead.
     MoveSlurEnd {
         location: SourceLocation,
         target: Box<SourceLocation>,
@@ -158,8 +164,8 @@ pub enum SemanticEdit {
         written: Pitch,
         sounding_midi: i16,
     },
-    /// Explicit proposal to give each listed blank measure a whole-measure
-    /// rest on `staff`, never an automatic source rewrite.
+    /// Proposal to give each listed blank measure a whole-measure rest on
+    /// `staff`. The MNX writer applies it to measures that are still blank.
     FillMeasureRests {
         staff: u32,
         measures: Vec<SourceLocation>,

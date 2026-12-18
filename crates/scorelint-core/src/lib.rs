@@ -3,6 +3,7 @@
 pub mod clef;
 pub mod config;
 pub mod diagnostic;
+pub mod fix;
 pub mod instrument;
 pub mod model;
 pub mod pitch;

@@ -1,5 +1,7 @@
-//! Read a subset of MNX into Scorelint's format-independent model.
+//! Read a subset of MNX into Scorelint's format-independent model, and apply
+//! supported semantic edits back to MNX text.
 
+pub mod fix;
 mod sequence;
 mod slurs;
 mod value;

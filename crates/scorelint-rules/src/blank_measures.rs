@@ -2,7 +2,8 @@
 //!
 //! Standard engraving practice prints a whole-measure rest on every staff a
 //! player reads when nothing sounds, so a blank measure is usually lost
-//! content. The rule only proposes rests; Scorelint never rewrites a source.
+//! content. The rule only proposes rests; `scorelint fix` applies them through
+//! a format writer that first re-checks each measure.
 
 use serde::Deserialize;
 use serde_json::Value;

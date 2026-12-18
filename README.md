@@ -55,7 +55,8 @@ plugins are unavailable in WebAssembly.
 Pass one or more `.mnx`, `.musicxml`, uncompressed `.xml`, compressed `.mxl`,
 `.mscx`, `.mscz`, or `.dorico` files to `scorelint`, or directories, which are
 searched recursively. Hidden entries are skipped, and a plain `.xml` file is
-included only when it has a MusicXML root. No file is modified. An `.mxl` is
+included only when it has a MusicXML root. Linting never modifies a file; only
+`scorelint fix` writes, as described in [Applying fixes](#applying-fixes). An `.mxl` is
 read through its `META-INF/container.xml`, which names the score.
 Score-timewise MusicXML is not supported.
 
@@ -71,6 +72,29 @@ The exit status is 0 when no finding is an error, 1 when one is (or, with
 `--strict`, when a check is incomplete), and 2 when a score or configuration
 cannot be read. A score that cannot be read is reported on standard error, and
 the other scores are still analyzed.
+
+### Applying fixes
+
+Rules propose edits; a writer for the score's format decides whether each one
+can be applied safely. `scorelint fix` runs the same rules, with the same
+configuration, `--rule`, and `--extends` options, then applies what it can:
+
+```sh
+scorelint fix --dry-run --rule voice/blank-measure score.mnx   # preview only
+scorelint fix --rule voice/blank-measure score.mnx
+```
+
+The only writer today fills blank measures in MNX files from
+`voice/blank-measure` proposals, so that rule must be enabled in configuration
+(`--rule` selects rules but does not change their levels). Before adding a
+whole-measure rest, the writer re-reads the file and checks that the staff is
+still blank in that measure, that the part does not share a layout staff, and
+that the reader fully represents the measure. The new sequence is inserted into
+the original text, and the rest of the file is kept byte for byte. Each target
+is listed as applied or skipped with a reason; other edit kinds and other
+formats are reported as skipped. Findings without a proposal, such as a blank
+run that may stand for omitted cues, are never filled. `--dry-run` writes
+nothing. The exit status is 0 unless a score cannot be read or written.
 
 ### MuseScore files
 
@@ -183,7 +207,8 @@ visible, and it does not report duplicate rests of unknown visibility.
 `voice/blank-measure` is off by default because a blank measure can be
 intentional. Enable it to find staves that print neither notes nor a rest in a
 measure, and to receive a `fillMeasureRests` proposal that a host or script can
-apply as whole-measure rests. Scorelint does not rewrite the score. A blank run
+apply as whole-measure rests. Linting never rewrites the score; `scorelint fix`
+applies the proposal to MNX files (see [Applying fixes](#applying-fixes)). A blank run
 of at most `cueGapMeasures` measures (default 4) that follows a rest and leads
 into an entrance is reported with low confidence and no fix, because an edition
 may print cue notes there that the source does not contain. Parts drawn on a
@@ -449,8 +474,9 @@ under discussion in [w3c-cg/mnx#117](https://github.com/w3c-cg/mnx/issues/117).
 String stop and trombone models deliberately simplify real technique. They do
 not model all alternate fingerings, divisi, rolls, harmonics, valve changes, lip
 effects, or extended techniques. Redundant ties are not yet analyzed. Any
-finding may be intentional. Suggestions are semantic previews, not validated
-source patches or automatic fixes.
+finding may be intentional. Suggestions are semantic proposals, not validated
+source patches; `scorelint fix` applies only those a format writer can
+re-check, which today means MNX `fillMeasureRests`.
 
 ## Development
 

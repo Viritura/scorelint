@@ -1,0 +1,339 @@
+//! Apply semantic edits to MNX source text.
+//!
+//! Only `fillMeasureRests` is supported. Each target measure is re-checked
+//! against the current source before a rest is inserted, and the new sequence
+//! is spliced into the original text so unrelated content and formatting are
+//! kept byte for byte.
+
+use std::collections::BTreeSet;
+
+use scorelint_core::diagnostic::SemanticEdit;
+use scorelint_core::fix::{Change, ChangeStatus, Rewrite};
+use scorelint_core::model::{Fact, Part, Score, SourceLocation};
+use serde_json::Value;
+
+use crate::value::invalid;
+use crate::{parse, Result};
+
+/// Apply the edits this writer supports to `input`. Unsupported edits and
+/// targets that are no longer safe to change are reported as skipped. An error
+/// means the input could not be read, and nothing should be written.
+pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
+    let score = parse(input)?;
+    let root: Value = serde_json::from_str(input)?;
+    let mut text = input.to_owned();
+    let mut filled = BTreeSet::new();
+    let mut changes = Vec::new();
+    for (index, edit) in edits.iter().enumerate() {
+        match edit {
+            SemanticEdit::FillMeasureRests { staff, measures } => {
+                for location in measures {
+                    let status = match fill(&score, &root, &mut text, *staff, location, &filled) {
+                        Ok(target) => {
+                            filled.insert(target);
+                            ChangeStatus::Applied
+                        }
+                        Err(reason) => ChangeStatus::Skipped { reason },
+                    };
+                    changes.push(Change {
+                        edit: index,
+                        location: location.clone(),
+                        status,
+                    });
+                }
+            }
+            SemanticEdit::Respell { location, .. } => changes.push(Change::skipped(
+                index,
+                location.clone(),
+                "the MNX writer cannot respell notes yet",
+            )),
+            SemanticEdit::MoveSlurEnd { location, .. } => changes.push(Change::skipped(
+                index,
+                location.clone(),
+                "the MNX writer cannot move slur ends yet",
+            )),
+        }
+    }
+    verify(&text, &filled)?;
+    Ok(Rewrite {
+        source: text.into_bytes(),
+        changes,
+    })
+}
+
+/// Part index, measure index, and staff of a filled measure.
+type Target = (usize, usize, u32);
+
+fn measure_selector(selector: &str) -> Option<(usize, usize)> {
+    let rest = selector.strip_prefix("/parts/")?;
+    let (part, rest) = rest.split_once('/')?;
+    let measure = rest.strip_prefix("measures/")?;
+    let index = |text: &str| {
+        (!text.is_empty()
+            && text.bytes().all(|b| b.is_ascii_digit())
+            && (text == "0" || !text.starts_with('0')))
+        .then(|| text.parse().ok())
+        .flatten()
+    };
+    Some((index(part)?, index(measure)?))
+}
+
+fn has_content(part: &Part, measure: usize, staff: u32) -> bool {
+    part.measures[measure].events.iter().any(|event| {
+        event.staff == staff
+            || event
+                .notes
+                .iter()
+                .any(|note| note.location.staff == Some(staff))
+    })
+}
+
+fn uses_staff(part: &Part, staff: u32) -> bool {
+    (0..part.measures.len()).any(|measure| has_content(part, measure, staff))
+        || part
+            .measures
+            .iter()
+            .any(|measure| measure.clefs.iter().any(|clef| clef.staff == staff))
+}
+
+fn unrepresented(score: &Score, part: &Part, measure: usize) -> bool {
+    score.limitations.iter().any(|limitation| {
+        matches!(limitation.fact, Fact::Rhythm | Fact::Voices)
+            && limitation.part_id.as_ref().is_none_or(|id| *id == part.id)
+            && limitation
+                .location
+                .as_ref()
+                .and_then(|location| location.measure_index)
+                .is_none_or(|index| index == measure)
+    })
+}
+
+/// Re-check one measure and insert its rest, or explain why it was skipped.
+fn fill(
+    score: &Score,
+    root: &Value,
+    text: &mut String,
+    staff: u32,
+    location: &SourceLocation,
+    filled: &BTreeSet<Target>,
+) -> std::result::Result<Target, String> {
+    let (part_index, measure_index) = measure_selector(&location.selector)
+        .ok_or_else(|| format!("{} is not an MNX part measure", location.selector))?;
+    let missing = || format!("{} is not in the score", location.selector);
+    let part = score.parts.get(part_index).ok_or_else(missing)?;
+    let measure = part.measures.get(measure_index).ok_or_else(missing)?;
+    let number = &measure.number;
+    if filled.contains(&(part_index, measure_index, staff)) {
+        return Err(format!(
+            "staff {staff} of measure {number} was already filled by an earlier edit"
+        ));
+    }
+    if part.shares_staff {
+        return Err(format!(
+            "part {} shares a layout staff with another part",
+            part.id
+        ));
+    }
+    if unrepresented(score, part, measure_index) {
+        return Err(format!(
+            "measure {number} contains content the MNX reader cannot represent"
+        ));
+    }
+    let declared = root
+        .pointer(&format!("/parts/{part_index}/staves"))
+        .and_then(Value::as_u64)
+        .is_some_and(|count| count >= u64::from(staff));
+    if staff == 0 || (staff > 1 && !declared && !uses_staff(part, staff)) {
+        return Err(format!("part {} has no staff {staff}", part.id));
+    }
+    if has_content(part, measure_index, staff) {
+        return Err(format!(
+            "staff {staff} of measure {number} is no longer blank"
+        ));
+    }
+    insert_rest(text, part_index, measure_index, staff)
+        .ok_or_else(|| format!("{} could not be located in the source", location.selector))?;
+    Ok((part_index, measure_index, staff))
+}
+
+/// Confirm the rewritten source still reads and contains each new rest.
+fn verify(text: &str, filled: &BTreeSet<Target>) -> Result<()> {
+    let score = parse(text).map_err(|error| {
+        invalid(
+            "",
+            format!("the rewritten score would not be valid: {error}"),
+        )
+    })?;
+    for &(part, measure, staff) in filled {
+        let has_rest = score.parts[part].measures[measure]
+            .events
+            .iter()
+            .any(|event| event.staff == staff && event.full_measure_rest);
+        if !has_rest {
+            return Err(invalid(
+                &format!("/parts/{part}/measures/{measure}"),
+                format!("the rewritten measure has no full-measure rest on staff {staff}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn insert_rest(text: &mut String, part: usize, measure: usize, staff: u32) -> Option<()> {
+    let sequence = if staff == 1 {
+        r#"{ "content": [], "fullMeasure": {} }"#.to_owned()
+    } else {
+        format!(r#"{{ "staff": {staff}, "content": [], "fullMeasure": {{}} }}"#)
+    };
+    let json = Json(text.as_bytes());
+    let start = json.find(&[
+        Step::Key("parts"),
+        Step::Index(part),
+        Step::Key("measures"),
+        Step::Index(measure),
+    ])?;
+    let (members, _) = json.items(start)?;
+    let sequences = members
+        .iter()
+        .rev()
+        .find(|member| json.key_is(member, "sequences"));
+    let (at, insertion) = match sequences {
+        Some(member) => match json.items(member.value.0)?.0.last() {
+            Some(last) => (last.value.1, format!(", {sequence}")),
+            None => (member.value.0 + 1, sequence),
+        },
+        None => match members.last() {
+            Some(last) => (last.value.1, format!(r#", "sequences": [{sequence}]"#)),
+            None => (start + 1, format!(r#""sequences": [{sequence}]"#)),
+        },
+    };
+    text.insert_str(at, &insertion);
+    Some(())
+}
+
+enum Step<'a> {
+    Key(&'a str),
+    Index(usize),
+}
+
+struct Item {
+    key: Option<(usize, usize)>,
+    value: (usize, usize),
+}
+
+/// Byte spans within JSON text that `serde_json` has already accepted.
+struct Json<'a>(&'a [u8]);
+
+impl Json<'_> {
+    fn skip_space(&self, mut at: usize) -> usize {
+        while matches!(self.0.get(at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            at += 1;
+        }
+        at
+    }
+
+    /// Members or elements of the object or array opening at `open`, and the
+    /// position of its closing bracket.
+    fn items(&self, open: usize) -> Option<(Vec<Item>, usize)> {
+        let object = match self.0.get(open)? {
+            b'{' => true,
+            b'[' => false,
+            _ => return None,
+        };
+        let mut items = Vec::new();
+        let mut at = self.skip_space(open + 1);
+        if matches!(self.0.get(at)?, b'}' | b']') {
+            return Some((items, at));
+        }
+        loop {
+            let key = if object {
+                let end = self.end(at)?;
+                let span = (at, end);
+                at = self.skip_space(self.skip_space(end) + 1);
+                Some(span)
+            } else {
+                None
+            };
+            let end = self.end(at)?;
+            items.push(Item {
+                key,
+                value: (at, end),
+            });
+            at = self.skip_space(end);
+            if *self.0.get(at)? == b',' {
+                at = self.skip_space(at + 1);
+            } else {
+                return Some((items, at));
+            }
+        }
+    }
+
+    /// The position just after the value starting at `at`.
+    fn end(&self, at: usize) -> Option<usize> {
+        match self.0.get(at)? {
+            b'"' => {
+                let mut index = at + 1;
+                loop {
+                    match self.0.get(index)? {
+                        b'\\' => index += 2,
+                        b'"' => return Some(index + 1),
+                        _ => index += 1,
+                    }
+                }
+            }
+            b'{' | b'[' => Some(self.items(at)?.1 + 1),
+            _ => {
+                let mut index = at;
+                while !matches!(
+                    self.0.get(index),
+                    None | Some(b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r')
+                ) {
+                    index += 1;
+                }
+                Some(index)
+            }
+        }
+    }
+
+    fn key_is(&self, item: &Item, name: &str) -> bool {
+        item.key.is_some_and(|(start, end)| {
+            serde_json::from_slice::<String>(&self.0[start..end]).is_ok_and(|key| key == name)
+        })
+    }
+
+    /// Start of the value at `path`. Duplicate keys resolve to the last
+    /// occurrence, as in `serde_json`.
+    fn find(&self, path: &[Step<'_>]) -> Option<usize> {
+        let mut at = self.skip_space(0);
+        for step in path {
+            let (items, _) = self.items(at)?;
+            let item = match step {
+                Step::Key(name) => items.iter().rev().find(|item| self.key_is(item, name))?,
+                Step::Index(index) if self.0[at] == b'[' => items.get(*index)?,
+                Step::Index(_) => return None,
+            };
+            at = item.value.0;
+        }
+        Some(at)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::measure_selector;
+
+    #[test]
+    fn only_plain_part_measure_selectors_are_accepted() {
+        assert_eq!(measure_selector("/parts/2/measures/10"), Some((2, 10)));
+        for selector in [
+            "/parts/2/measures/1/sequences/0",
+            "/parts/-1/measures/1",
+            "/parts/+1/measures/1",
+            "/parts//measures/1",
+            "/parts/01/measures/1",
+            "/global/measures/1",
+        ] {
+            assert_eq!(measure_selector(selector), None, "{selector}");
+        }
+    }
+}

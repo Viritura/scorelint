@@ -663,3 +663,80 @@ fn directories_are_searched_and_unreadable_scores_do_not_stop_the_run() {
     assert!(files[0]["path"].as_str().unwrap().ends_with("good.mnx"));
     assert!(String::from_utf8_lossy(&output.stderr).contains("broken.mnx"));
 }
+
+#[test]
+fn fix_previews_with_dry_run_then_writes_only_supported_edits() {
+    let directory = TempDir::new().unwrap();
+    let root = directory.path();
+    fs::write(
+        root.join("scorelint.json"),
+        r#"{"rules":{"voice/blank-measure":"info"}}"#,
+    )
+    .unwrap();
+    let rest = r#"{"content":[],"fullMeasure":{}}"#;
+    let note = r#"{"content":[{"type":"event","duration":{"base":"whole"},"notes":[{"pitch":{"step":"C","octave":4}}]}]}"#;
+    let mnx = format!(
+        r#"{{"mnx":{{"version":1}},"global":{{"measures":[{{"time":{{"count":4,"unit":4}}}},{{}},{{}},{{}},{{}}]}},"parts":[{{"id":"P1","measures":[
+{{"sequences":[{rest}]}},
+{{"sequences":[]}},
+{{"sequences":[{note}]}},
+{{"clefs":[]}},
+{{"sequences":[{rest}]}}]}}]}}"#
+    );
+    let musicxml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Flute</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><note><rest measure="yes"/><duration>4</duration></note></measure>
+    <measure number="2"></measure>
+    <measure number="3"><note><rest measure="yes"/><duration>4</duration></note></measure>
+  </part>
+</score-partwise>
+"#;
+    fs::write(root.join("score.mnx"), &mnx).unwrap();
+    fs::write(root.join("score.musicxml"), musicxml).unwrap();
+    let fix = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_scorelint"))
+            .current_dir(root)
+            .arg("fix")
+            .args(args)
+            .args(["score.mnx", "score.musicxml"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let preview = fix(&["--dry-run"]);
+    assert!(preview.contains("Would apply [voice/blank-measure] part P1, bar 4, staff 1"));
+    // The blank bar 2 before an entrance may be an omitted cue, so it has no edit.
+    assert!(preview.contains("1 findings without a proposed edit were left for review"));
+    assert!(preview.contains("1 changes would be applied, 0 skipped"));
+    assert!(preview.contains("no writer for musicxml sources yet"));
+    assert_eq!(fs::read_to_string(root.join("score.mnx")).unwrap(), mnx);
+
+    let applied = fix(&[]);
+    assert!(applied.contains("1 changes applied, 0 skipped"));
+    assert_eq!(
+        fs::read_to_string(root.join("score.mnx")).unwrap(),
+        mnx.replace(
+            r#"{"clefs":[]}"#,
+            r#"{"clefs":[], "sequences": [{ "content": [], "fullMeasure": {} }]}"#
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("score.musicxml")).unwrap(),
+        musicxml
+    );
+
+    let lint = Command::new(env!("CARGO_BIN_EXE_scorelint"))
+        .current_dir(root)
+        .args(["--format", "json", "score.mnx"])
+        .output()
+        .unwrap();
+    let findings = &parsed(&lint)["files"][0]["report"]["findings"];
+    assert_eq!(findings.as_array().unwrap().len(), 1);
+    assert_eq!(findings[0]["location"]["measure"], "2");
+    let again = fix(&[]);
+    assert!(again.contains("No edits proposed"));
+}
