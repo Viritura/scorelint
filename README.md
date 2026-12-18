@@ -84,15 +84,43 @@ scorelint fix --dry-run --rule voice/blank-measure score.mnx   # preview only
 scorelint fix --rule voice/blank-measure score.mnx
 ```
 
-The only writer today fills blank measures in MNX files from
-`voice/blank-measure` proposals, so that rule must be enabled in configuration
-(`--rule` selects rules but does not change their levels). Before adding a
-whole-measure rest, the writer re-reads the file and checks that the staff is
-still blank in that measure, that the part does not share a layout staff, and
-that the reader fully represents the measure. The new sequence is inserted into
-the original text, and the rest of the file is kept byte for byte. Each target
-is listed as applied or skipped with a reason; other edit kinds and other
-formats are reported as skipped. Findings without a proposal, such as a blank
+Writers exist for MNX and uncompressed MusicXML (`.musicxml` or `.xml`) files;
+edits for compressed `.mxl`, MuseScore, and Dorico files are reported as
+skipped. Only enabled rules propose edits, so `voice/blank-measure` and
+`slur/tie-interaction` must be turned on in configuration (`--rule` selects
+rules but does not change their levels). Each writer re-reads the file,
+re-checks every target, and splices the change into the original text, so the
+rest of the file is kept byte for byte.
+
+| Edit | Proposed by | MNX | MusicXML |
+|---|---|---|---|
+| `fillMeasureRests` | `voice/blank-measure` | yes | yes |
+| `respell` | `spelling/*` | yes | yes |
+| `moveSlurEnd` | `slur/tie-interaction` | yes | not proposed, since slurs are not read |
+
+- **Whole-measure rests:** the staff must still be blank in that measure, the
+  part must not share a layout staff, and the reader must fully represent the
+  measure. MNX gets a `fullMeasure` sequence. MusicXML gets a
+  `<rest measure="yes"/>` note lasting the whole measure, after a `<backup>`
+  to the start of the bar when needed, so the measure needs a known time
+  signature and divisions.
+- **Respelling:** the note must still sound the pitch the rule saw, the new
+  spelling must keep the written pitch, and tied notes are not respelled. MNX
+  stores sounding pitch, so its spelling moves by the same number of staff
+  steps as the written one, which keeps any transposition and
+  `written.diatonicDelta`. In MusicXML the written step, alteration, and
+  octave are replaced, and accidentals on the old and new staff positions are
+  laid out again for the rest of the bar from the key signature: the respelled
+  note shows an accidental only when it needs one, and a later note that now
+  needs one is given one. Accidentals already shown on later notes are kept. A
+  second respelling that touches the same staff positions in the same bar is
+  skipped.
+- **Slur ends:** the MNX slur must still end on a single note whose chain of
+  ordinary ties leads to the proposed note. Its `target` and `endNote` are
+  then set to the last tied note.
+
+The rewritten file is read again before it is saved. Each target is listed as
+applied or skipped with a reason. Findings without a proposal, such as a blank
 run that may stand for omitted cues, are never filled. `--dry-run` writes
 nothing. The exit status is 0 unless a score cannot be read or written.
 
@@ -208,7 +236,7 @@ visible, and it does not report duplicate rests of unknown visibility.
 intentional. Enable it to find staves that print neither notes nor a rest in a
 measure, and to receive a `fillMeasureRests` proposal that a host or script can
 apply as whole-measure rests. Linting never rewrites the score; `scorelint fix`
-applies the proposal to MNX files (see [Applying fixes](#applying-fixes)). A blank run
+applies the proposal to MNX and MusicXML files (see [Applying fixes](#applying-fixes)). A blank run
 of at most `cueGapMeasures` measures (default 4) that follows a rest and leads
 into an entrance is reported with low confidence and no fix, because an edition
 may print cue notes there that the source does not contain. Parts drawn on a
@@ -476,7 +504,7 @@ not model all alternate fingerings, divisi, rolls, harmonics, valve changes, lip
 effects, or extended techniques. Redundant ties are not yet analyzed. Any
 finding may be intentional. Suggestions are semantic proposals, not validated
 source patches; `scorelint fix` applies only those a format writer can
-re-check, which today means MNX `fillMeasureRests`.
+re-check, which today means MNX and uncompressed MusicXML files.
 
 ## Development
 

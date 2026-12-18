@@ -1,15 +1,18 @@
 //! Apply semantic edits to MNX source text.
 //!
-//! Only `fillMeasureRests` is supported. Each target measure is re-checked
-//! against the current source before a rest is inserted, and the new sequence
-//! is spliced into the original text so unrelated content and formatting are
-//! kept byte for byte.
+//! Each target is re-checked against the current source before it is changed:
+//! a measure must still be blank before a rest is added, a note must still
+//! sound the pitch the rule saw before it is respelled, and a slur must still
+//! end on a note tied to the proposed end before it is moved. New values are
+//! spliced into the original text so unrelated content and formatting are kept
+//! byte for byte.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use scorelint_core::diagnostic::SemanticEdit;
 use scorelint_core::fix::{Change, ChangeStatus, Rewrite};
-use scorelint_core::model::{Fact, Part, Score, SourceLocation};
+use scorelint_core::model::{Event, Fact, Note, Part, Score, SourceLocation};
+use scorelint_core::pitch::Pitch;
 use serde_json::Value;
 
 use crate::value::invalid;
@@ -23,6 +26,8 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
     let root: Value = serde_json::from_str(input)?;
     let mut text = input.to_owned();
     let mut filled = BTreeSet::new();
+    let mut respelled = BTreeMap::new();
+    let mut moved = BTreeMap::new();
     let mut changes = Vec::new();
     for (index, edit) in edits.iter().enumerate() {
         match edit {
@@ -42,19 +47,50 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
                     });
                 }
             }
-            SemanticEdit::Respell { location, .. } => changes.push(Change::skipped(
-                index,
-                location.clone(),
-                "the MNX writer cannot respell notes yet",
-            )),
-            SemanticEdit::MoveSlurEnd { location, .. } => changes.push(Change::skipped(
-                index,
-                location.clone(),
-                "the MNX writer cannot move slur ends yet",
-            )),
+            SemanticEdit::Respell {
+                location,
+                written,
+                sounding_midi,
+            } => {
+                let target = Respelling {
+                    written: *written,
+                    sounding_midi: *sounding_midi,
+                };
+                let status = match respell(&score, &root, &mut text, location, target, &respelled) {
+                    Ok(()) => {
+                        respelled.insert(location.selector.clone(), target);
+                        ChangeStatus::Applied
+                    }
+                    Err(reason) => ChangeStatus::Skipped { reason },
+                };
+                changes.push(Change {
+                    edit: index,
+                    location: location.clone(),
+                    status,
+                });
+            }
+            SemanticEdit::MoveSlurEnd {
+                location,
+                target,
+                end_note,
+            } => {
+                let status =
+                    match move_slur_end(&score, &mut text, location, target, end_note, &moved) {
+                        Ok(()) => {
+                            moved.insert(location.selector.clone(), end_note.selector.clone());
+                            ChangeStatus::Applied
+                        }
+                        Err(reason) => ChangeStatus::Skipped { reason },
+                    };
+                changes.push(Change {
+                    edit: index,
+                    location: location.clone(),
+                    status,
+                });
+            }
         }
     }
-    verify(&text, &filled)?;
+    verify(&text, &filled, &respelled, &moved)?;
     Ok(Rewrite {
         source: text.into_bytes(),
         changes,
@@ -156,8 +192,246 @@ fn fill(
     Ok((part_index, measure_index, staff))
 }
 
-/// Confirm the rewritten source still reads and contains each new rest.
-fn verify(text: &str, filled: &BTreeSet<Target>) -> Result<()> {
+/// A respelling that was applied, keyed by note selector.
+#[derive(Clone, Copy)]
+struct Respelling {
+    written: Pitch,
+    sounding_midi: i16,
+}
+
+fn find_note<'a>(score: &'a Score, selector: &str) -> Option<(&'a Part, &'a Event, &'a Note)> {
+    score.parts.iter().find_map(|part| {
+        part.measures
+            .iter()
+            .flat_map(|measure| &measure.events)
+            .find_map(|event| {
+                let note = event
+                    .notes
+                    .iter()
+                    .find(|note| note.location.selector == selector)?;
+                Some((part, event, note))
+            })
+    })
+}
+
+fn find_event<'a>(part: &'a Part, selector: &str) -> Option<&'a Event> {
+    part.measures
+        .iter()
+        .flat_map(|measure| &measure.events)
+        .find(|event| event.location.selector == selector)
+}
+
+/// Whether `found` is the element the edit was made for. Selectors are only
+/// valid for one revision, so a recorded ID must also match.
+fn same_element(expected: &SourceLocation, found: Option<&String>) -> bool {
+    expected
+        .element_id
+        .as_ref()
+        .is_none_or(|id| Some(id) == found)
+}
+
+fn raw_pitch(root: &Value, selector: &str) -> Option<Pitch> {
+    let pitch = root.pointer(&format!("{selector}/pitch"))?;
+    let alter = match pitch.get("alter") {
+        Some(alter) => alter.as_i64()?,
+        None => 0,
+    };
+    Some(Pitch {
+        step: pitch.get("step")?.as_str()?.parse().ok()?,
+        alter: i16::try_from(alter).ok()?,
+        octave: i16::try_from(pitch.get("octave")?.as_i64()?).ok()?,
+    })
+}
+
+/// Re-check one note and rewrite its spelling, or explain why it was skipped.
+/// MNX stores sounding pitch and derives the written spelling, so the stored
+/// spelling moves by the same number of staff steps as the written one, which
+/// keeps any transposition and `written.diatonicDelta` in force.
+fn respell(
+    score: &Score,
+    root: &Value,
+    text: &mut String,
+    location: &SourceLocation,
+    target: Respelling,
+    respelled: &BTreeMap<String, Respelling>,
+) -> std::result::Result<(), String> {
+    let selector = &location.selector;
+    if respelled.contains_key(selector) {
+        return Err(format!(
+            "the note at {selector} was already respelled by an earlier edit"
+        ));
+    }
+    let (_, _, note) = find_note(score, selector)
+        .filter(|(_, _, note)| same_element(location, note.id.as_ref()))
+        .ok_or_else(|| format!("{selector} is no longer the note the rule examined"))?;
+    if note.sounding_midi != Some(target.sounding_midi) {
+        return Err(format!(
+            "the note no longer sounds as MIDI pitch {}",
+            target.sounding_midi
+        ));
+    }
+    let current = note
+        .written
+        .ok_or("the note's written pitch is not known")?;
+    let wanted = target.written;
+    if current == wanted {
+        return Err(format!("the note is already written as {wanted}"));
+    }
+    if current.midi() != wanted.midi() {
+        return Err(format!(
+            "writing {current} as {wanted} would change the pitch"
+        ));
+    }
+    if note.tied {
+        return Err("tied notes are not respelled apart from their tie partners".to_owned());
+    }
+    let stored = raw_pitch(root, selector)
+        .ok_or_else(|| format!("{selector} has no readable pitch"))?
+        .respell(wanted.diatonic_number() - current.diatonic_number());
+    if !(-3..=3).contains(&stored.alter) {
+        return Err(format!(
+            "writing {wanted} would need a sounding alteration of {} semitones",
+            stored.alter
+        ));
+    }
+    let has_alter = root.pointer(&format!("{selector}/pitch/alter")).is_some();
+    let mut members = vec![
+        ("step", format!("\"{:?}\"", stored.step)),
+        ("octave", stored.octave.to_string()),
+    ];
+    if stored.alter != 0 || has_alter {
+        members.push(("alter", stored.alter.to_string()));
+    }
+    set_members(text, &format!("{selector}/pitch"), &members)
+        .ok_or_else(|| format!("{selector} could not be located in the source"))
+}
+
+/// Re-check one slur and point it at the proposed note, or explain why it was
+/// skipped. The slur must still end on a single note whose chain of ordinary
+/// ties leads to the new end.
+fn move_slur_end(
+    score: &Score,
+    text: &mut String,
+    location: &SourceLocation,
+    target: &SourceLocation,
+    end_note: &SourceLocation,
+    moved: &BTreeMap<String, String>,
+) -> std::result::Result<(), String> {
+    let selector = &location.selector;
+    if moved.contains_key(selector) {
+        return Err(format!(
+            "the slur at {selector} was already moved by an earlier edit"
+        ));
+    }
+    let (part, slur) = score
+        .parts
+        .iter()
+        .find_map(|part| {
+            let slur = part
+                .slurs
+                .as_ref()?
+                .iter()
+                .find(|slur| slur.location.selector == *selector)?;
+            Some((part, slur))
+        })
+        .filter(|(_, slur)| same_element(location, slur.location.element_id.as_ref()))
+        .ok_or_else(|| format!("{selector} is no longer the slur the rule examined"))?;
+    let event = find_event(part, &target.selector)
+        .filter(|event| same_element(target, event.id.as_ref()))
+        .ok_or_else(|| format!("{} is no longer the target event", target.selector))?;
+    let note = event
+        .notes
+        .iter()
+        .find(|note| note.location.selector == end_note.selector)
+        .filter(|note| same_element(end_note, note.id.as_ref()))
+        .ok_or_else(|| format!("{} is no longer the target note", end_note.selector))?;
+    let (Some(event_id), Some(note_id)) = (&event.id, &note.id) else {
+        return Err("the new end note or its event has no ID to refer to".to_owned());
+    };
+    let [current] = slur.end_notes.as_slice() else {
+        return Err("the slur does not end on a single note".to_owned());
+    };
+    if current.selector == end_note.selector {
+        return Err("the slur already ends on that note".to_owned());
+    }
+    if !tied_through(part, &current.selector, &end_note.selector) {
+        return Err(format!(
+            "the slur no longer ends on a note tied through to {}",
+            end_note.selector
+        ));
+    }
+    let quote = |id: &str| serde_json::to_string(id).expect("strings serialize");
+    set_members(
+        text,
+        selector,
+        &[("target", quote(event_id)), ("endNote", quote(note_id))],
+    )
+    .ok_or_else(|| format!("{selector} could not be located in the source"))
+}
+
+/// Whether a chain of single, ordinary, forward ties leads from `from` to `to`.
+fn tied_through(part: &Part, from: &str, to: &str) -> bool {
+    let mut current = from;
+    let mut visited = BTreeSet::new();
+    while visited.insert(current) {
+        let mut ties = part
+            .ties
+            .iter()
+            .filter(|tie| tie.location.selector == current);
+        let (Some(tie), None) = (ties.next(), ties.next()) else {
+            return false;
+        };
+        if !tie.ordinary || tie.start_midi.is_none() || tie.start_midi != tie.end_midi {
+            return false;
+        }
+        current = &tie.target.selector;
+        if current == to {
+            return true;
+        }
+    }
+    false
+}
+
+/// Replace the values of `members` in the object at `pointer`, adding any
+/// that are absent after its last member.
+fn set_members(text: &mut String, pointer: &str, members: &[(&str, String)]) -> Option<()> {
+    let json = Json(text.as_bytes());
+    let start = json.pointer(pointer)?;
+    let (items, _) = json.items(start)?;
+    if json.0[start] != b'{' {
+        return None;
+    }
+    let mut splices = Vec::new();
+    let mut added = String::new();
+    for (name, value) in members {
+        match items.iter().rev().find(|item| json.key_is(item, name)) {
+            Some(item) => splices.push((item.value.0, item.value.1, value.clone())),
+            None => {
+                if !added.is_empty() || !items.is_empty() {
+                    added.push_str(", ");
+                }
+                added.push_str(&format!("\"{name}\": {value}"));
+            }
+        }
+    }
+    if !added.is_empty() {
+        let at = items.last().map_or(start + 1, |last| last.value.1);
+        splices.push((at, at, added));
+    }
+    splices.sort_by_key(|&(start, _, _)| std::cmp::Reverse(start));
+    for (start, end, value) in splices {
+        text.replace_range(start..end, &value);
+    }
+    Some(())
+}
+
+/// Confirm the rewritten source still reads and contains each change.
+fn verify(
+    text: &str,
+    filled: &BTreeSet<Target>,
+    respelled: &BTreeMap<String, Respelling>,
+    moved: &BTreeMap<String, String>,
+) -> Result<()> {
     let score = parse(text).map_err(|error| {
         invalid(
             "",
@@ -173,6 +447,32 @@ fn verify(text: &str, filled: &BTreeSet<Target>) -> Result<()> {
             return Err(invalid(
                 &format!("/parts/{part}/measures/{measure}"),
                 format!("the rewritten measure has no full-measure rest on staff {staff}"),
+            ));
+        }
+    }
+    for (selector, target) in respelled {
+        let note = find_note(&score, selector).map(|(_, _, note)| note);
+        if note.is_none_or(|note| {
+            note.written != Some(target.written) || note.sounding_midi != Some(target.sounding_midi)
+        }) {
+            return Err(invalid(
+                selector,
+                format!("the rewritten note is not written as {}", target.written),
+            ));
+        }
+    }
+    for (selector, end_note) in moved {
+        let ends = score
+            .parts
+            .iter()
+            .filter_map(|part| part.slurs.as_ref())
+            .flatten()
+            .find(|slur| slur.location.selector == *selector)
+            .map(|slur| &slur.end_notes);
+        if !ends.is_some_and(|ends| ends.len() == 1 && ends[0].selector == *end_note) {
+            return Err(invalid(
+                selector,
+                format!("the rewritten slur does not end on {end_note}"),
             ));
         }
     }
@@ -216,6 +516,7 @@ enum Step<'a> {
     Index(usize),
 }
 
+#[derive(Clone, Copy)]
 struct Item {
     key: Option<(usize, usize)>,
     value: (usize, usize),
@@ -301,10 +602,39 @@ impl Json<'_> {
         })
     }
 
+    /// Start of the value at a JSON pointer, such as a source selector.
+    fn pointer(&self, pointer: &str) -> Option<usize> {
+        let mut path = Vec::new();
+        if !pointer.is_empty() {
+            for token in pointer.strip_prefix('/')?.split('/') {
+                path.push(token.replace("~1", "/").replace("~0", "~"));
+            }
+        }
+        let mut at = self.skip_space(0);
+        for token in &path {
+            let step = if self.0.get(at)? == &b'[' {
+                if token.is_empty()
+                    || !token.bytes().all(|b| b.is_ascii_digit())
+                    || (token.len() > 1 && token.starts_with('0'))
+                {
+                    return None;
+                }
+                Step::Index(token.parse().ok()?)
+            } else {
+                Step::Key(token)
+            };
+            at = self.find_from(at, &[step])?;
+        }
+        Some(at)
+    }
+
     /// Start of the value at `path`. Duplicate keys resolve to the last
     /// occurrence, as in `serde_json`.
     fn find(&self, path: &[Step<'_>]) -> Option<usize> {
-        let mut at = self.skip_space(0);
+        self.find_from(self.skip_space(0), path)
+    }
+
+    fn find_from(&self, mut at: usize, path: &[Step<'_>]) -> Option<usize> {
         for step in path {
             let (items, _) = self.items(at)?;
             let item = match step {

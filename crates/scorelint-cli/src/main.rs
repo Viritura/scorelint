@@ -89,8 +89,8 @@ enum Command {
         force: bool,
     },
     /// Apply the edits that enabled rules propose, where a writer for the
-    /// score's format can apply them safely. Currently only MNX
-    /// `fillMeasureRests` edits are written.
+    /// score's format can apply them safely. MNX and uncompressed MusicXML
+    /// files can be written.
     Fix {
         /// Scores or directories to fix. Directories are searched recursively.
         #[arg(required = true, value_name = "SCORE")]
