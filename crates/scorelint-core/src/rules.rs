@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -6,7 +6,8 @@ use thiserror::Error;
 
 use crate::config::{Config, ConfigError, Level};
 use crate::diagnostic::{
-    corroborate, Coverage, CoverageStatus, Finding, Report, SuppressedFinding,
+    corroborate, Coverage, CoverageStatus, Finding, MessageTemplate, Report, SuppressedFinding,
+    SCHEMA_VERSION,
 };
 use crate::model::{Fact, Score};
 
@@ -16,6 +17,12 @@ pub trait Rule: Send + Sync {
     fn default_level(&self) -> Level;
     fn required_facts(&self) -> &'static [Fact];
     fn check(&self, score: &Score, config: &Config) -> RuleResult;
+
+    /// The rule's message templates. Each finding the rule reports with a
+    /// `messageId` must use one of these.
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[]
+    }
 
     /// Check merged options at one scope. Rules without options accept none.
     fn validate_options(&self, options: &Value) -> Result<(), String> {
@@ -72,6 +79,7 @@ pub fn analyze_with_rules(
 
     let mut findings = Vec::new();
     let mut coverage = Vec::new();
+    let mut rule_messages = BTreeMap::new();
     for rule in rules {
         let any_enabled = if score.parts.is_empty() {
             config.level(rule.id(), None, rule.default_level()) != Level::Off
@@ -90,7 +98,26 @@ pub fn analyze_with_rules(
         }
 
         let result = rule.check(score, config);
+        let messages = rule.messages();
+        if !messages.is_empty() {
+            rule_messages.insert(
+                rule.id().to_owned(),
+                messages
+                    .iter()
+                    .map(|template| (template.id.to_owned(), template.text.to_owned()))
+                    .collect::<BTreeMap<_, _>>(),
+            );
+        }
         for mut finding in result.findings {
+            debug_assert!(
+                finding
+                    .message_id
+                    .as_deref()
+                    .is_none_or(|id| messages.iter().any(|template| template.id == id)),
+                "{} reported message ID {:?} that it does not declare",
+                rule.id(),
+                finding.message_id
+            );
             let level = config.level(
                 rule.id(),
                 finding.location.part_id.as_deref(),
@@ -149,7 +176,7 @@ pub fn analyze_with_rules(
     let below_min_confidence = total - findings.len();
 
     let mut report = Report {
-        schema_version: 1,
+        schema_version: SCHEMA_VERSION,
         source_format: score.source_format.clone(),
         source_sha256: score.source_sha256.clone(),
         findings,
@@ -158,6 +185,7 @@ pub fn analyze_with_rules(
         below_min_confidence,
         coverage,
         limitations: score.limitations.clone(),
+        rule_messages,
     };
     apply_ignores(score, config, &mut report);
     Ok(report)

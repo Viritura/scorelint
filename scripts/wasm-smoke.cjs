@@ -12,6 +12,12 @@ const mnxReport = JSON.parse(wasm.analyze(score, "mnx", config));
 const xmlReport = JSON.parse(wasm.analyze(xml, "musicxml", "{}"));
 const museReport = JSON.parse(wasm.analyze(mscx, "musescore", "{}"));
 assert.equal(mnxReport.findings.length, 14);
+assert.equal(mnxReport.schemaVersion, 2);
+for (const finding of mnxReport.findings) {
+  const template = mnxReport.ruleMessages[finding.ruleId][finding.messageId];
+  const rendered = template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, name) => finding.data?.[name] ?? "");
+  assert.equal(rendered, finding.message);
+}
 assert.deepEqual(
   mnxReport.findings.map((item) => item.message),
   xmlReport.findings.map((item) => item.message)

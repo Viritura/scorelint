@@ -254,11 +254,41 @@ fn artifact_uri(path: &str) -> String {
     }
 }
 
+/// A Scorelint `{{name}}` template as a SARIF message string with positional
+/// `{0}` placeholders, and the names in argument order.
+fn sarif_message_string(template: &str) -> (String, Vec<String>) {
+    let mut text = String::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let Some(end) = rest[start + 2..].find("}}") else {
+            break;
+        };
+        text.push_str(&rest[..start]);
+        let name = rest[start + 2..start + 2 + end].trim().to_owned();
+        let index = names.iter().position(|n| *n == name).unwrap_or_else(|| {
+            names.push(name);
+            names.len() - 1
+        });
+        text.push_str(&format!("{{{index}}}"));
+        rest = &rest[start + 4 + end..];
+    }
+    text.push_str(rest);
+    (text, names)
+}
+
 pub fn sarif(output: &Output) -> Value {
     let mut rule_ids = BTreeSet::new();
+    let mut message_strings: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let mut results = Vec::new();
     let mut coverage = Vec::new();
     for file in &output.files {
+        for (rule, messages) in &file.report.rule_messages {
+            message_strings
+                .entry(rule.clone())
+                .or_default()
+                .extend(messages.iter().map(|(id, text)| (id.clone(), text.clone())));
+        }
         for entry in &file.report.coverage {
             rule_ids.insert(entry.rule_id.clone());
         }
@@ -291,6 +321,19 @@ pub fn sarif(output: &Output) -> Value {
                 }
                 physical["region"] = region;
             }
+            let mut message = json!({ "text": finding.message });
+            let template = finding.message_id.as_ref().and_then(|id| {
+                let text = file.report.rule_messages.get(&finding.rule_id)?.get(id)?;
+                Some((id, text))
+            });
+            if let Some((id, text)) = template {
+                let (_, names) = sarif_message_string(text);
+                message["id"] = json!(id);
+                message["arguments"] = json!(names
+                    .iter()
+                    .map(|name| finding.data.get(name).cloned().unwrap_or_default())
+                    .collect::<Vec<_>>());
+            }
             let mut result = json!({
                 "ruleId": finding.rule_id,
                 "level": match finding.severity {
@@ -298,7 +341,7 @@ pub fn sarif(output: &Output) -> Value {
                     Severity::Warning => "warning",
                     Severity::Error => "error",
                 },
-                "message": { "text": finding.message },
+                "message": message,
                 "locations": [{ "physicalLocation": physical }],
                 "properties": {
                     "scorelintLocation": location,
@@ -324,7 +367,24 @@ pub fn sarif(output: &Output) -> Value {
             results.push(result);
         }
     }
-    let rules: Vec<_> = rule_ids.into_iter().map(|id| json!({"id": id})).collect();
+    let rules: Vec<_> = rule_ids
+        .into_iter()
+        .map(|id| {
+            let mut rule = json!({"id": id});
+            if let Some(messages) = message_strings.get(&id) {
+                rule["messageStrings"] = messages
+                    .iter()
+                    .map(|(message, text)| {
+                        (
+                            message.clone(),
+                            json!({"text": sarif_message_string(text).0}),
+                        )
+                    })
+                    .collect();
+            }
+            rule
+        })
+        .collect();
     json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
@@ -345,7 +405,14 @@ mod tests {
     use scorelint_core::model::Meter;
     use scorelint_core::{Confidence, Finding, SourceLocation, Time};
 
-    use super::{beat_label, compact_location, compact_reasons, summary};
+    use super::{beat_label, compact_location, compact_reasons, sarif_message_string, summary};
+
+    #[test]
+    fn templates_become_positional_sarif_message_strings() {
+        let (text, names) = sarif_message_string("A tie links {{from}} to {{to}}, not {{from}}");
+        assert_eq!(text, "A tie links {0} to {1}, not {0}");
+        assert_eq!(names, ["from", "to"]);
+    }
 
     fn meter(count: u32, unit: u32) -> Meter {
         Meter {

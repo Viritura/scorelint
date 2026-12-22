@@ -244,8 +244,24 @@ fn paired_formats_produce_equivalent_findings_and_real_source_locations() {
     );
     let json = parsed(&output);
     let reports = json["files"].as_array().unwrap();
-    assert_eq!(json["schemaVersion"], 1);
+    assert_eq!(json["schemaVersion"], 2);
     assert_eq!(reports.len(), 2);
+    // Every built-in finding names a template that its report declares, and
+    // rendering that template with the finding's data gives its message.
+    for file in reports {
+        let report = &file["report"];
+        for finding in report["findings"].as_array().unwrap() {
+            let template = report["ruleMessages"][finding["ruleId"].as_str().unwrap()]
+                [finding["messageId"].as_str().unwrap()]
+            .as_str()
+            .unwrap();
+            let mut rendered = template.to_owned();
+            for (name, value) in finding["data"].as_object().into_iter().flatten() {
+                rendered = rendered.replace(&format!("{{{{{name}}}}}"), value.as_str().unwrap());
+            }
+            assert_eq!(rendered, finding["message"]);
+        }
+    }
     let signatures = |file: &Value| {
         file["report"]["findings"]
             .as_array()
@@ -504,6 +520,24 @@ fn ignores_are_visible_revision_bound_and_exported_to_sarif() {
         .as_str()
         .unwrap();
     assert!(uri.contains("%20") && uri.contains("%23"));
+    let rules = sarif["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .unwrap();
+    for result in results {
+        let message = &result["message"];
+        let rule = rules
+            .iter()
+            .find(|rule| rule["id"] == result["ruleId"])
+            .unwrap();
+        let mut text = rule["messageStrings"][message["id"].as_str().unwrap()]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        for (index, argument) in message["arguments"].as_array().unwrap().iter().enumerate() {
+            text = text.replace(&format!("{{{index}}}"), argument.as_str().unwrap());
+        }
+        assert_eq!(text, message["text"]);
+    }
 
     let source = fs::read_to_string(&score).unwrap();
     fs::write(&score, format!("{source}\n")).unwrap();

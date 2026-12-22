@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::Finding;
+use scorelint_core::diagnostic::{Finding, MessageTemplate};
 use scorelint_core::model::{Event, EventKind, Fact, Part, Score};
 
 use scorelint_core::rules::validate_typed;
@@ -18,6 +18,35 @@ const SECONDARY: &str = "voice/secondary-without-primary";
 const EMPTY_VOICE: &str = "voice/empty-voice";
 const STRAY_REST: &str = "voice/stray-rest";
 const NO_ORDER: &str = "voice order is not available from this source";
+
+const SECONDARY_ONLY: MessageTemplate = MessageTemplate::new(
+    "secondaryOnly",
+    "Voice {{voice}} carries the music for {{measures}} measures while voice 1 on this staff has no notes",
+);
+const SPACE_ONLY: MessageTemplate = MessageTemplate::new(
+    "spaceOnly",
+    "A voice contains only space while another voice on this staff has notes",
+);
+const RESTS_BESIDE_NOTES: MessageTemplate = MessageTemplate::new(
+    "restsBesideNotes",
+    "Voice {{voice}} has only rests while another voice on this staff has notes",
+);
+const UNORDERED_RESTS_BESIDE_NOTES: MessageTemplate = MessageTemplate::new(
+    "unorderedRestsBesideNotes",
+    "A voice with only rests accompanies notes on this staff",
+);
+const VISIBLE_RESTS_ONLY: MessageTemplate = MessageTemplate::new(
+    "visibleRestsOnly",
+    "Voice {{voice}} has only visible rests in this measure",
+);
+const DUPLICATE_REST: MessageTemplate = MessageTemplate::new(
+    "duplicateRest",
+    "Voice {{voice}} rest duplicates a voice {{other}} rest at the same position",
+);
+const DUPLICATE_RESTS: MessageTemplate = MessageTemplate::new(
+    "duplicateRests",
+    "Voice {{voice}} has {{count}} rests duplicating rests in another voice at the same positions",
+);
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -185,6 +214,10 @@ impl Rule for SecondaryWithoutPrimaryRule {
         SECONDARY
     }
 
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[SECONDARY_ONLY]
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }
@@ -218,13 +251,14 @@ impl Rule for SecondaryWithoutPrimaryRule {
                 if length < options.min_measures.max(1) {
                     return;
                 }
-                let mut finding = Finding::new(
+                let mut finding = Finding::from_template(
                     SECONDARY,
                     "voices",
-                    format!(
-                        "Voice {voice} carries the music for {length} measures while voice 1 \
-                         on this staff has no notes"
-                    ),
+                    &SECONDARY_ONLY,
+                    [
+                        ("voice", voice.to_string()),
+                        ("measures", length.to_string()),
+                    ],
                     first.location.clone(),
                 );
                 finding.assumptions.push(
@@ -287,6 +321,16 @@ impl Rule for StrayRestRule {
         STRAY_REST
     }
 
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[
+            RESTS_BESIDE_NOTES,
+            UNORDERED_RESTS_BESIDE_NOTES,
+            VISIBLE_RESTS_ONLY,
+            DUPLICATE_REST,
+            DUPLICATE_RESTS,
+        ]
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }
@@ -313,9 +357,17 @@ impl Rule for StrayRestRule {
             let mut unkeyed = false;
             let mut unknown_visibility = false;
             let mut findings = Vec::new();
-            let mut push = |message: String, event: &Event, assumption: &str| {
-                let mut finding =
-                    Finding::new(STRAY_REST, "voices", message, event.location.clone());
+            let mut push = |template: &MessageTemplate,
+                            data: Vec<(&str, String)>,
+                            event: &Event,
+                            assumption: &str| {
+                let mut finding = Finding::from_template(
+                    STRAY_REST,
+                    "voices",
+                    template,
+                    data,
+                    event.location.clone(),
+                );
                 finding.assumptions.push(assumption.to_owned());
                 if assume_order && is_ordered {
                     finding.assumptions.push(
@@ -335,16 +387,14 @@ impl Rule for StrayRestRule {
                     Some(found) => {
                         examined |= measure.events.iter().any(|e| e.kind != EventKind::Space);
                         for (first, key) in found {
-                            let message = if ranked.is_some() {
-                                format!(
-                                    "Voice {key} has only rests while another voice on this \
-                                     staff has notes"
-                                )
+                            let (template, data) = if ranked.is_some() {
+                                (&RESTS_BESIDE_NOTES, vec![("voice", key.to_string())])
                             } else {
-                                "A voice with only rests accompanies notes on this staff".to_owned()
+                                (&UNORDERED_RESTS_BESIDE_NOTES, Vec::new())
                             };
                             push(
-                                message,
+                                template,
+                                data,
                                 first,
                                 "rest visibility is not recorded; a rest-only voice beside notes \
                                  is often left over from editing and can fix the other voice's \
@@ -373,7 +423,8 @@ impl Rule for StrayRestRule {
                             continue;
                         };
                         push(
-                            format!("Voice {order} has only visible rests in this measure"),
+                            &VISIBLE_RESTS_ONLY,
+                            vec![("voice", order.to_string())],
                             first,
                             "an unused secondary voice is usually deleted or hidden",
                         );
@@ -414,20 +465,23 @@ impl Rule for StrayRestRule {
                         let Some(&(first, other)) = duplicates.first() else {
                             continue;
                         };
-                        let message = if duplicates.len() == 1 {
-                            format!(
-                                "Voice {order} rest duplicates a voice {other} rest at the same \
-                                 position"
+                        let (template, data) = if duplicates.len() == 1 {
+                            (
+                                &DUPLICATE_REST,
+                                vec![("voice", order.to_string()), ("other", other.to_string())],
                             )
                         } else {
-                            format!(
-                                "Voice {order} has {} rests duplicating rests in another voice \
-                                 at the same positions",
-                                duplicates.len()
+                            (
+                                &DUPLICATE_RESTS,
+                                vec![
+                                    ("voice", order.to_string()),
+                                    ("count", duplicates.len().to_string()),
+                                ],
                             )
                         };
                         push(
-                            message,
+                            template,
+                            data,
                             first,
                             "when voices rest together, one rest is usually shown and the other \
                              hidden",
@@ -460,6 +514,10 @@ impl Rule for EmptyVoiceRule {
         EMPTY_VOICE
     }
 
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[SPACE_ONLY]
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }
@@ -480,10 +538,10 @@ impl Rule for EmptyVoiceRule {
                 }
                 result.examined += 1;
                 for event in space_voices_beside_notes(&measure.events) {
-                    let mut finding = Finding::new(
+                    let mut finding = Finding::from_fixed_template(
                         EMPTY_VOICE,
                         "voices",
-                        "A voice contains only space while another voice on this staff has notes",
+                        &SPACE_ONLY,
                         event.location.clone(),
                     );
                     finding.assumptions.push(

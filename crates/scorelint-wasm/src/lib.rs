@@ -75,6 +75,18 @@ mod tests {
     use scorelint_core::{CoverageStatus, Report};
 
     #[test]
+    fn reports_message_ids_with_their_templates() {
+        let score = include_str!("../../../fixtures/orchestral-demo.mnx");
+        let report: serde_json::Value =
+            serde_json::from_str(&analyze_json(score, "mnx", "{}").unwrap()).unwrap();
+        assert_eq!(report["schemaVersion"], 2);
+        let finding = &report["findings"][0];
+        let rule = finding["ruleId"].as_str().unwrap();
+        let id = finding["messageId"].as_str().unwrap();
+        assert!(report["ruleMessages"][rule][id].is_string());
+    }
+
+    #[test]
     fn reports_disabled_external_execution_and_configuration_errors() {
         let score = r#"{"mnx":{"version":1},"global":{"measures":[]},"parts":[]}"#;
         let config = r#"{"plugins":{"custom/check":{"command":"untrusted"}}}"#;

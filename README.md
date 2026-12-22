@@ -177,12 +177,45 @@ excerpts, assumptions, suggestions, and evidence. Findings are never grouped
 or dropped to shorten the output. Verbosity does not affect JSON, SARIF,
 analysis, or exit status.
 JSON has a top-level
-`schemaVersion` and `files` array, each with a path and a report. SARIF 2.1.0
+`schemaVersion` (currently 2) and `files` array, each with a path and a report.
+SARIF 2.1.0
 stores Scorelint coverage and limitations in run properties, and maps
 confidence to result `rank` (30, 60, or 90). Exit status is 0
 unless there is an error-severity finding, 1 for error findings or incomplete
 checks with `--strict`, and 2 for invalid input, configuration, or plugin errors.
 Warnings and informational findings alone do not fail a command.
+
+### Message IDs
+
+Each built-in rule declares its message templates, like ESLint's
+`meta.messages`: a stable ID per kind of message, with `{{name}}`
+placeholders for the parts that vary. Rust hosts read them from
+`Rule::messages`, and each report lists the templates of the rules that ran
+in `ruleMessages`, keyed by rule ID and then message ID. A finding keeps its
+rendered `message` and adds the `messageId` and the `data` (string values by
+placeholder name) that produced it, so tools can group findings by message
+kind and show only what differs:
+
+```json
+{
+  "ruleId": "instrument/transposition",
+  "messageId": "unexpectedTransposition",
+  "data": {
+    "actual": "sounds as written",
+    "instrument": "wind.reed.clarinet.bflat",
+    "expected": "sounds a major second lower than written"
+  },
+  "message": "Part sounds as written, but wind.reed.clarinet.bflat normally sounds a major second lower than written"
+}
+```
+
+The report's `ruleMessages["instrument/transposition"]["unexpectedTransposition"]`
+is `"Part {{actual}}, but {{instrument}} normally {{expected}}"`. A message ID
+is stable within its rule; its wording may change. Findings from external
+rules have no `messageId` or `data`. SARIF output gives each rule
+`messageStrings` with positional `{0}` placeholders, and each result a
+`message.id` and `message.arguments` in placeholder order. Schema version 2
+added these fields; version 1 reports had none.
 
 ## Rules
 

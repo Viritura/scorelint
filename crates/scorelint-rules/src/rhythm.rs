@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::{Finding, Suggestion};
+use scorelint_core::diagnostic::{Finding, MessageTemplate, Suggestion};
 use scorelint_core::model::{Event, EventKind, Fact, Meter, Score, Time};
 
 use scorelint_core::rules::validate_typed;
@@ -17,6 +17,19 @@ pub struct BeamRule;
 
 const MID_BAR: &str = "rhythm/strong-boundary";
 const BEAMS: &str = "rhythm/beam-boundary";
+
+const REST_HIDES_BEATS: MessageTemplate = MessageTemplate::new(
+    "restHidesBeats",
+    "This rest hides the beat grouping; consider a split",
+);
+const NOTE_CROSSES_BEAT: MessageTemplate = MessageTemplate::new(
+    "noteCrossesBeat",
+    "This note value crosses a strong beat boundary; consider a split",
+);
+const BEAM_CROSSES_BEAT: MessageTemplate = MessageTemplate::new(
+    "beamCrossesBeat",
+    "An explicit beam crosses a strong beat boundary",
+);
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -85,10 +98,10 @@ fn rest_finding(event: &Event, rests: &[Time]) -> Finding {
         .map(|rest| rest_grouping::name(*rest))
         .collect::<Vec<_>>()
         .join(" + ");
-    let mut finding = Finding::new(
+    let mut finding = Finding::from_fixed_template(
         MID_BAR,
         "readability",
-        "This rest hides the beat grouping; consider a split",
+        &REST_HIDES_BEATS,
         event.location.clone(),
     );
     finding
@@ -148,6 +161,10 @@ impl Rule for MidBarRule {
 
     fn required_facts(&self) -> &'static [Fact] {
         &[Fact::Rhythm, Fact::Meter]
+    }
+
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[REST_HIDES_BEATS, NOTE_CROSSES_BEAT]
     }
 
     fn validate_options(&self, options: &Value) -> Result<(), String> {
@@ -232,10 +249,10 @@ impl Rule for MidBarRule {
                     {
                         continue;
                     }
-                    let mut finding = Finding::new(
+                    let mut finding = Finding::from_fixed_template(
                         MID_BAR,
                         "readability",
-                        "This note value crosses a strong beat boundary; consider a split",
+                        &NOTE_CROSSES_BEAT,
                         event.location.clone(),
                     );
                     finding.assumptions.push(
@@ -261,6 +278,10 @@ impl Rule for BeamRule {
 
     fn required_facts(&self) -> &'static [Fact] {
         &[Fact::Beams, Fact::Meter]
+    }
+
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[BEAM_CROSSES_BEAT]
     }
 
     fn validate_options(&self, options: &Value) -> Result<(), String> {
@@ -304,10 +325,10 @@ impl Rule for BeamRule {
                             && beam.starts.iter().any(|start| start >= point)
                     });
                     if crosses {
-                        let mut finding = Finding::new(
+                        let mut finding = Finding::from_fixed_template(
                             BEAMS,
                             "readability",
-                            "An explicit beam crosses a strong beat boundary",
+                            &BEAM_CROSSES_BEAT,
                             beam.location.clone(),
                         );
                         finding

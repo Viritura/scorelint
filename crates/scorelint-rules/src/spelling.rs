@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::{Confidence, Finding, SemanticEdit, Suggestion};
+use scorelint_core::diagnostic::{Confidence, Finding, MessageTemplate, SemanticEdit, Suggestion};
 use scorelint_core::model::{Event, EventKind, Fact, Meter, Note, Part, Score};
 use scorelint_core::pitch::{key_alter, spellings, Pitch};
 use scorelint_core::Time;
@@ -24,6 +24,19 @@ const CHROMATIC: &str = "spelling/chromatic-direction";
 const CHURN: &str = "spelling/accidental-churn";
 const INTERVAL: &str = "spelling/melodic-interval";
 const GAPS: &str = "chords and tied notes are not analyzed as melodic lines";
+
+const CLEARER_SPELLING: MessageTemplate = MessageTemplate::new(
+    "clearerSpelling",
+    "{{pitch}} may be clearer as {{alternative}} in this {{direction}} chromatic passage",
+);
+const REUSED_LETTER: MessageTemplate = MessageTemplate::new(
+    "reusedLetter",
+    "{{pitch}} and {{other}} reuse a letter with different accidentals; {{alternative}} keeps the letters distinct",
+);
+const UNUSUAL_INTERVAL: MessageTemplate = MessageTemplate::new(
+    "unusualInterval",
+    "{{from}} to {{to}} is spelled as {{interval}}; review its spelling",
+);
 
 /// One note of a melodic passage, with the written key of its measure.
 #[derive(Clone, Copy)]
@@ -242,6 +255,10 @@ impl Rule for ChromaticRule {
         CHROMATIC
     }
 
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[CLEARER_SPELLING]
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }
@@ -291,13 +308,15 @@ impl Rule for ChromaticRule {
                             } else {
                                 "descending"
                             };
-                            let mut finding = Finding::new(
+                            let mut finding = Finding::from_template(
                                 CHROMATIC,
                                 "spelling",
-                                format!(
-                                    "{pitch} may be clearer as {alternative} in this {way} \
-                                     chromatic passage"
-                                ),
+                                &CLEARER_SPELLING,
+                                [
+                                    ("pitch", pitch.to_string()),
+                                    ("alternative", alternative.to_string()),
+                                    ("direction", way.to_owned()),
+                                ],
                                 run[n].note.location.clone(),
                             );
                             finding.assumptions.push(
@@ -342,6 +361,10 @@ impl Rule for ChurnRule {
         CHURN
     }
 
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[REUSED_LETTER]
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }
@@ -380,13 +403,15 @@ impl Rule for ChurnRule {
                         continue;
                     };
                     reported[index] = true;
-                    let mut finding = Finding::new(
+                    let mut finding = Finding::from_template(
                         CHURN,
                         "spelling",
-                        format!(
-                            "{pitch} and {other} reuse a letter with different accidentals; \
-                             {alternative} keeps the letters distinct"
-                        ),
+                        &REUSED_LETTER,
+                        [
+                            ("pitch", pitch.to_string()),
+                            ("other", other.to_string()),
+                            ("alternative", alternative.to_string()),
+                        ],
                         run[index].note.location.clone(),
                     );
                     let neighbor = if index == i { i + 1 } else { i };
@@ -467,6 +492,10 @@ impl Rule for MelodicIntervalRule {
         INTERVAL
     }
 
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[UNUSUAL_INTERVAL]
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }
@@ -511,10 +540,15 @@ impl Rule for MelodicIntervalRule {
                                 .find(|c| *c != a && fits(*c, previous, Some(b)))
                                 .map(|c| (i, c))
                         });
-                    let mut finding = Finding::new(
+                    let mut finding = Finding::from_template(
                         INTERVAL,
                         "spelling",
-                        format!("{a} to {b} is spelled as {name}; review its spelling"),
+                        &UNUSUAL_INTERVAL,
+                        [
+                            ("from", a.to_string()),
+                            ("to", b.to_string()),
+                            ("interval", name),
+                        ],
                         run[i + 1].note.location.clone(),
                     );
                     finding.related_locations.push(run[i].note.location.clone());

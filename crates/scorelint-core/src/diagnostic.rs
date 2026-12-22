@@ -21,6 +21,13 @@ pub struct Finding {
     pub severity: Severity,
     pub category: String,
     pub message: String,
+    /// Stable ID of the rule message template that rendered `message`.
+    /// Findings whose text the rule does not control omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    /// Named arguments substituted into the template's `{{name}}` placeholders.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data: BTreeMap<String, String>,
     pub location: SourceLocation,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related_locations: Vec<SourceLocation>,
@@ -43,7 +50,101 @@ pub struct Finding {
     pub level: Option<Level>,
 }
 
+/// A rule message: an ID that is stable within the rule, and text whose
+/// `{{name}}` placeholders are filled from a finding's `data`. Rules list
+/// theirs in [`crate::Rule::messages`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MessageTemplate {
+    pub id: &'static str,
+    pub text: &'static str,
+}
+
+impl MessageTemplate {
+    pub const fn new(id: &'static str, text: &'static str) -> Self {
+        Self { id, text }
+    }
+
+    /// Fill each `{{name}}` from `data`. Unknown names are left as written.
+    pub fn render(&self, data: &BTreeMap<String, String>) -> String {
+        let mut rendered = String::with_capacity(self.text.len());
+        let mut rest = self.text;
+        while let Some(start) = rest.find("{{") {
+            rendered.push_str(&rest[..start]);
+            let after = &rest[start + 2..];
+            match after.find("}}") {
+                Some(end) => {
+                    let name = &after[..end];
+                    match data.get(name.trim()) {
+                        Some(value) => rendered.push_str(value),
+                        None => rendered.push_str(&rest[start..start + end + 4]),
+                    }
+                    rest = &after[end + 2..];
+                }
+                None => {
+                    rendered.push_str(&rest[start..]);
+                    rest = "";
+                }
+            }
+        }
+        rendered.push_str(rest);
+        rendered
+    }
+
+    /// Placeholder names in order of first appearance.
+    pub fn placeholders(&self) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        let mut rest = self.text;
+        while let Some(start) = rest.find("{{") {
+            let after = &rest[start + 2..];
+            let Some(end) = after.find("}}") else {
+                break;
+            };
+            let name = after[..end].trim();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+            rest = &after[end + 2..];
+        }
+        names
+    }
+}
+
 impl Finding {
+    /// A finding whose message is rendered from one of the rule's templates.
+    pub fn from_template<K: Into<String>, V: Into<String>>(
+        rule_id: &str,
+        category: &str,
+        template: &MessageTemplate,
+        data: impl IntoIterator<Item = (K, V)>,
+        location: SourceLocation,
+    ) -> Self {
+        let data: BTreeMap<String, String> = data
+            .into_iter()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect();
+        let mut finding = Self::new(rule_id, category, template.render(&data), location);
+        finding.message_id = Some(template.id.to_owned());
+        finding.data = data;
+        finding
+    }
+
+    /// A finding from a template that has no placeholders.
+    pub fn from_fixed_template(
+        rule_id: &str,
+        category: &str,
+        template: &MessageTemplate,
+        location: SourceLocation,
+    ) -> Self {
+        Self::from_template(
+            rule_id,
+            category,
+            template,
+            std::iter::empty::<(String, String)>(),
+            location,
+        )
+    }
+
+    /// A finding with free text and no message template.
     pub fn new(
         rule_id: &str,
         category: &str,
@@ -55,6 +156,8 @@ impl Finding {
             severity: Severity::Info,
             category: category.to_owned(),
             message: message.into(),
+            message_id: None,
+            data: BTreeMap::new(),
             location,
             related_locations: Vec::new(),
             assumptions: Vec::new(),
@@ -208,7 +311,13 @@ pub struct Report {
     pub below_min_confidence: usize,
     pub coverage: Vec<Coverage>,
     pub limitations: Vec<Limitation>,
+    /// Message templates of each rule that ran, by rule ID and then message ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rule_messages: BTreeMap<String, BTreeMap<String, String>>,
 }
+
+/// The report schema version; 2 added message IDs, data, and `ruleMessages`.
+pub const SCHEMA_VERSION: u32 = 2;
 
 fn is_zero(count: &usize) -> bool {
     *count == 0
@@ -219,4 +328,35 @@ fn is_zero(count: &usize) -> bool {
 pub struct SuppressedFinding {
     pub finding: Finding,
     pub reason: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn templates_render_named_arguments() {
+        let template = MessageTemplate::new("tie", "A tie links {{from}} to {{ to }}; {{missing}}");
+        assert_eq!(template.placeholders(), ["from", "to", "missing"]);
+        let finding = Finding::from_template(
+            "rule",
+            "test",
+            &template,
+            [("from", "C4"), ("to", "D4")],
+            SourceLocation::new("m1"),
+        );
+        assert_eq!(finding.message, "A tie links C4 to D4; {{missing}}");
+        assert_eq!(finding.message_id.as_deref(), Some("tie"));
+        let json = serde_json::to_value(&finding).unwrap();
+        assert_eq!(json["messageId"], "tie");
+        assert_eq!(json["data"]["from"], "C4");
+        let plain = serde_json::to_value(Finding::new(
+            "rule",
+            "test",
+            "text",
+            SourceLocation::new("m1"),
+        ))
+        .unwrap();
+        assert!(plain.get("messageId").is_none() && plain.get("data").is_none());
+    }
 }

@@ -77,7 +77,8 @@ Optional finding fields are `relatedLocations`, `assumptions`, `suggestion`,
 `confidence` (`low`, `medium`, or `high`), `evidence` (a list of strings), and
 `excerpt`. A finding with a confidence is subject to `minConfidence`.
 The host replaces the supplied severity with its configured level and filters
-out findings disabled for a part.
+out findings disabled for a part. Plugins declare no message templates, so the
+host drops any `messageId` or `data` from their findings.
 
 Input and output include music data, so only grant execution to programs trusted
 with that data. Neither the protocol nor the current examples install packages
