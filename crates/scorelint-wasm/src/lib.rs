@@ -37,6 +37,14 @@ pub fn analyze_mxl_json(bytes: &[u8], config_json: &str) -> Result<String, Strin
 }
 
 fn report_json(score: &scorelint_core::model::Score, config_json: &str) -> Result<String, String> {
+    let report = report(score, config_json)?;
+    serde_json::to_string(&report).map_err(|error| error.to_string())
+}
+
+fn report(
+    score: &scorelint_core::model::Score,
+    config_json: &str,
+) -> Result<scorelint_core::Report, String> {
     let config: Config = serde_json::from_str(config_json)
         .map_err(|error| format!("invalid configuration: {error}"))?;
     let mut report = analyze_score(score, &config).map_err(|error| error.to_string())?;
@@ -46,7 +54,31 @@ fn report_json(score: &scorelint_core::model::Score, config_json: &str) -> Resul
         &mut report,
         "External rule executables are unavailable in WebAssembly",
     );
-    serde_json::to_string(&report).map_err(|error| error.to_string())
+    Ok(report)
+}
+
+/// Propose fixes for the findings `analyze` reports, as JSON patches against
+/// the MNX source (`docs/fix-proposals.md`). Only MNX is supported.
+pub fn propose_fixes_json(source: &str, format: &str, config_json: &str) -> Result<String, String> {
+    if format != "mnx" {
+        return Err(format!(
+            "fix proposals are only available for MNX, not {format:?}"
+        ));
+    }
+    let score = scorelint_mnx::parse(source).map_err(|error| error.to_string())?;
+    let report = report(&score, config_json)?;
+    let proposals = scorelint_mnx::propose::propose(source, &report.findings)
+        .map_err(|error| error.to_string())?;
+    serde_json::to_string(&proposals).map_err(|error| error.to_string())
+}
+
+#[wasm_bindgen(js_name = proposeFixes)]
+pub fn propose_fixes_wasm(
+    source: &str,
+    format: &str,
+    config_json: &str,
+) -> Result<String, JsValue> {
+    propose_fixes_json(source, format, config_json).map_err(|error| JsValue::from_str(&error))
 }
 
 #[wasm_bindgen(js_name = analyze)]
@@ -73,6 +105,31 @@ pub fn analyze_mxl_wasm(bytes: &[u8], config_json: &str) -> Result<String, JsVal
 mod tests {
     use super::*;
     use scorelint_core::{CoverageStatus, Report};
+
+    #[test]
+    fn proposes_fixes_matching_the_report() {
+        let score = include_str!("../../../fixtures/orchestral-demo.mnx");
+        let config = r#"{"rules":{"rhythm/strong-boundary":"info","rhythm/beam-boundary":"info"}}"#;
+        let report: serde_json::Value =
+            serde_json::from_str(&analyze_json(score, "mnx", config).unwrap()).unwrap();
+        let set: serde_json::Value =
+            serde_json::from_str(&propose_fixes_json(score, "mnx", config).unwrap()).unwrap();
+        assert_eq!(set["kind"], "scorelint-fix-proposals");
+        assert_eq!(set["source"]["sha256"], report["sourceSha256"]);
+        for proposal in set["proposals"].as_array().unwrap() {
+            assert!(report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|finding| {
+                    finding["ruleId"] == proposal["ruleId"]
+                        && finding["location"]["selector"] == proposal["location"]["selector"]
+                        && finding["message"] == proposal["message"]
+                        && finding["severity"] == proposal["severity"]
+                }));
+        }
+        assert!(propose_fixes_json(score, "musicxml", "{}").is_err());
+    }
 
     #[test]
     fn reports_message_ids_with_their_templates() {

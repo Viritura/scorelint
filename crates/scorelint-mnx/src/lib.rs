@@ -2,6 +2,7 @@
 //! supported semantic edits back to MNX text.
 
 pub mod fix;
+pub mod propose;
 mod sequence;
 mod slurs;
 mod value;

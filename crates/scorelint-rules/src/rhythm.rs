@@ -4,8 +4,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::{Finding, MessageTemplate, Suggestion};
-use scorelint_core::model::{Event, EventKind, Fact, Meter, Score, Time};
+use scorelint_core::diagnostic::{Finding, MessageTemplate, SemanticEdit, Suggestion};
+use scorelint_core::model::{single_note_value, Event, EventKind, Fact, Meter, Score, Time};
 
 use scorelint_core::rules::validate_typed;
 use scorelint_core::{Rule, RuleResult};
@@ -109,9 +109,37 @@ fn rest_finding(event: &Event, rests: &[Time]) -> Finding {
         .push("conventional rest grouping; a house style may differ".to_owned());
     finding.suggestion = Some(Suggestion {
         description: format!("Write {written} rests"),
-        edit: None,
+        edit: split(event, rests),
     });
     finding
+}
+
+/// A proposal to split `event` into `durations`, when each one can be
+/// written as a single note value.
+fn split(event: &Event, durations: &[Time]) -> Option<SemanticEdit> {
+    durations
+        .iter()
+        .all(|duration| single_note_value(*duration).is_some())
+        .then(|| SemanticEdit::SplitEvent {
+            location: event.location.clone(),
+            durations: durations.to_vec(),
+        })
+}
+
+/// The pieces of `event` between the `points` it crosses.
+fn pieces(event: &Event, points: &[Time]) -> Vec<Time> {
+    let end = event.start + event.duration;
+    let mut position = event.start;
+    let mut durations = Vec::new();
+    for point in points
+        .iter()
+        .filter(|point| event.start < **point && **point < end)
+    {
+        durations.push(*point - position);
+        position = *point;
+    }
+    durations.push(end - position);
+    durations
 }
 
 fn boundaries(meter: &Meter) -> Option<Vec<Time>> {
@@ -259,6 +287,18 @@ impl Rule for MidBarRule {
                         "conventional grouping; syncopation or a house style may be intentional"
                             .to_owned(),
                     );
+                    let durations = pieces(event, points);
+                    if let Some(edit) = split(event, &durations) {
+                        let written = durations
+                            .iter()
+                            .map(|duration| rest_grouping::name(*duration))
+                            .collect::<Vec<_>>()
+                            .join(" + ");
+                        finding.suggestion = Some(Suggestion {
+                            description: format!("Write tied {written} notes"),
+                            edit: Some(edit),
+                        });
+                    }
                     result.findings.push(finding);
                 }
             }
@@ -320,11 +360,15 @@ impl Rule for BeamRule {
                         ));
                         continue;
                     }
-                    let crosses = points.iter().any(|point| {
-                        beam.starts.iter().any(|start| start < point)
-                            && beam.starts.iter().any(|start| start >= point)
-                    });
-                    if crosses {
+                    let crossed: Vec<Time> = points
+                        .iter()
+                        .filter(|point| {
+                            beam.starts.iter().any(|start| start < point)
+                                && beam.starts.iter().any(|start| start >= point)
+                        })
+                        .copied()
+                        .collect();
+                    if !crossed.is_empty() {
                         let mut finding = Finding::from_fixed_template(
                             BEAMS,
                             "readability",
@@ -334,6 +378,13 @@ impl Rule for BeamRule {
                         finding
                             .assumptions
                             .push("beam grouping may be an intentional override".to_owned());
+                        finding.suggestion = Some(Suggestion {
+                            description: "Split the beam at the beat boundary".to_owned(),
+                            edit: Some(SemanticEdit::SplitBeam {
+                                location: beam.location.clone(),
+                                at: crossed,
+                            }),
+                        });
                         result.findings.push(finding);
                     }
                 }

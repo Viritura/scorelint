@@ -7,6 +7,20 @@ use crate::pitch::Pitch;
 /// Musical time as an exact fraction of a whole note.
 pub type Time = Ratio<i64>;
 
+/// The base value and dot count, at most two dots, that write `duration` as
+/// one note or rest, from the duplex maxima down to the 4096th note.
+pub fn single_note_value(duration: Time) -> Option<(Time, u8)> {
+    (0..=16).find_map(|halvings| {
+        let base = Time::new(16, 1 << halvings);
+        [(1, 1, 0), (3, 2, 1), (7, 4, 2)]
+            .into_iter()
+            .find(|&(numerator, denominator, _)| {
+                base * Time::new(numerator, denominator) == duration
+            })
+            .map(|(_, _, dots)| (base, dots))
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Score {

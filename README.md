@@ -97,6 +97,12 @@ rest of the file is kept byte for byte.
 | `fillMeasureRests` | `voice/blank-measure` | yes | yes |
 | `respell` | `spelling/*` | yes | yes |
 | `moveSlurEnd` | `slur/tie-interaction` | yes | not proposed, since slurs are not read |
+| `splitEvent` | `rhythm/strong-boundary` | yes | skipped |
+| `splitBeam` | `rhythm/beam-boundary` | yes | skipped |
+
+Hosts can preview MNX fixes before applying them: `proposeFixes` in the
+WebAssembly package returns each applicable fix as a JSON patch tied to its
+finding, as described in [Fix proposals](docs/fix-proposals.md).
 
 - **Whole-measure rests:** the staff must still be blank in that measure, the
   part must not share a layout staff, and the reader must fully represent the
@@ -488,7 +494,8 @@ The same rules and adapters compile to `wasm32-unknown-unknown`.
 throws an error. Format is `mnx`, `musicxml`, or `musescore` (`.mscx` text).
 `analyzeMscz(bytes, fileName, configJson)` takes a `.mscz` as a `Uint8Array`,
 and `analyzeMxl(bytes, configJson)` takes a compressed MusicXML `.mxl`.
-External plugins are marked `notChecked` in this environment.
+`proposeFixes(source, "mnx", configJson)` returns
+[fix proposals](docs/fix-proposals.md) as JSON patches. External plugins are marked `notChecked` in this environment.
 
 To create JavaScript bindings, use the `wasm-bindgen-cli` version matching the
 `wasm-bindgen` version in `Cargo.lock`:

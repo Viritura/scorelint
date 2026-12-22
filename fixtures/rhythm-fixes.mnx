@@ -1,0 +1,76 @@
+{
+  "mnx": { "version": 1 },
+  "global": {
+    "measures": [
+      { "time": { "count": 4, "unit": 4 } },
+      { "time": { "count": 4, "unit": 4 } },
+      { "time": { "count": 4, "unit": 4 } }
+    ]
+  },
+  "parts": [
+    {
+      "id": "p",
+      "name": "Flute",
+      "measures": [
+        {
+          "sequences": [
+            {
+              "content": [
+                { "type": "event", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "C", "octave": 5 } }] },
+                { "type": "event", "duration": { "base": "quarter" }, "rest": {} },
+                { "type": "event", "duration": { "base": "quarter", "dots": 1 }, "notes": [{ "id": "d", "pitch": { "step": "D", "octave": 5 } }] },
+                { "type": "event", "duration": { "base": "quarter" }, "rest": {} }
+              ]
+            }
+          ]
+        },
+        {
+          "sequences": [
+            {
+              "content": [
+                { "type": "event", "id": "a0", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "C", "octave": 5 } }] },
+                { "type": "event", "id": "a1", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "D", "octave": 5 } }] },
+                { "type": "event", "id": "a2", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "E", "octave": 5 } }] },
+                { "type": "event", "id": "a3", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "F", "octave": 5 } }] },
+                { "type": "event", "id": "a4", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "G", "octave": 5 } }] },
+                { "type": "event", "id": "a5", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "A", "octave": 5 } }] },
+                { "type": "event", "id": "a6", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "B", "octave": 5 } }] },
+                { "type": "event", "id": "a7", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "C", "octave": 6 } }] }
+              ]
+            },
+            {
+              "voice": "2",
+              "content": [
+                { "type": "event", "id": "b0", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "C", "octave": 4 } }] },
+                { "type": "event", "id": "b1", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "D", "octave": 4 } }] },
+                { "type": "event", "id": "b2", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "E", "octave": 4 } }] },
+                { "type": "event", "id": "b3", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "F", "octave": 4 } }] },
+                { "type": "event", "id": "b4", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "G", "octave": 4 } }] },
+                { "type": "event", "id": "b5", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "A", "octave": 4 } }] },
+                { "type": "event", "id": "b6", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "B", "octave": 4 } }] },
+                { "type": "event", "id": "b7", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "C", "octave": 5 } }] }
+              ]
+            }
+          ],
+          "beams": [
+            { "events": ["a0", "a1"] },
+            { "events": ["a2", "a3", "a4", "a5"] },
+            { "events": ["b3", "b4"] },
+            { "events": ["b6", "b7"] }
+          ]
+        },
+        {
+          "sequences": [
+            {
+              "content": [
+                { "type": "event", "duration": { "base": "quarter", "dots": 1 }, "notes": [{ "pitch": { "step": "C", "octave": 5 } }] },
+                { "type": "event", "duration": { "base": "half" }, "markings": { "accent": {} }, "notes": [{ "pitch": { "step": "E", "octave": 5 } }] },
+                { "type": "event", "duration": { "base": "eighth" }, "notes": [{ "pitch": { "step": "C", "octave": 5 } }] }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

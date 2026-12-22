@@ -8,6 +8,11 @@ strings and throw on invalid input. `analyze` accepts the score text, format
 `analyzeMscz` accepts archive bytes, an optional file name, and configuration;
 `analyzeMxl` accepts archive bytes and configuration.
 
+`proposeFixes(source, "mnx", configJson)` returns the fixes Scorelint can
+apply to an MNX score as JSON patches, each tied to its finding. Apply
+selected proposals in the order listed. See
+[Fix proposals](https://github.com/Viritura/scorelint/blob/main/docs/fix-proposals.md).
+
 Browser consumers must initialize the WebAssembly module using its default
 export before calling the functions. Make the exported
 `@viritura/scorelint-wasm/scorelint_wasm_bg.wasm` asset available to the

@@ -118,6 +118,11 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
                 location,
                 Err("the MusicXML writer cannot move slur ends".to_owned()),
             ),
+            SemanticEdit::SplitEvent { location, .. }
+            | SemanticEdit::SplitBeam { location, .. } => record(
+                location,
+                Err("the MusicXML writer cannot split notes or beams".to_owned()),
+            ),
         }
     }
     let text = splice(input, &mut state.splices)?;

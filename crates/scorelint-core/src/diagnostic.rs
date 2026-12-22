@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Ignore, Level};
-use crate::model::{Limitation, SourceLocation};
+use crate::model::{Limitation, SourceLocation, Time};
 use crate::pitch::Pitch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,7 +195,10 @@ pub fn corroborate(findings: &mut [Finding]) {
         SemanticEdit::Respell {
             location, written, ..
         } => Some((location.selector.clone(), written.to_string())),
-        SemanticEdit::MoveSlurEnd { .. } | SemanticEdit::FillMeasureRests { .. } => None,
+        SemanticEdit::MoveSlurEnd { .. }
+        | SemanticEdit::FillMeasureRests { .. }
+        | SemanticEdit::SplitEvent { .. }
+        | SemanticEdit::SplitBeam { .. } => None,
     };
     let keys: Vec<_> = findings.iter().map(key).collect();
     let mut rules_by_edit: BTreeMap<&(String, String), BTreeSet<&str>> = BTreeMap::new();
@@ -274,6 +277,33 @@ pub enum SemanticEdit {
         staff: u32,
         measures: Vec<SourceLocation>,
     },
+    /// Proposal to split one event into consecutive events of `durations`,
+    /// which sum to its duration: a rest into rests, or notes into notes
+    /// tied across each split.
+    SplitEvent {
+        location: SourceLocation,
+        durations: Vec<Time>,
+    },
+    /// Proposal to split an explicit beam so that no group crosses any of
+    /// `at`, offsets within the measure. A group left with one event is
+    /// unbeamed.
+    SplitBeam {
+        location: SourceLocation,
+        at: Vec<Time>,
+    },
+}
+
+impl SemanticEdit {
+    /// Each source element the edit changes.
+    pub fn targets(&self) -> Vec<SourceLocation> {
+        match self {
+            Self::FillMeasureRests { measures, .. } => measures.clone(),
+            Self::Respell { location, .. }
+            | Self::MoveSlurEnd { location, .. }
+            | Self::SplitEvent { location, .. }
+            | Self::SplitBeam { location, .. } => vec![location.clone()],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

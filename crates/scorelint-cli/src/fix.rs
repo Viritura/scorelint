@@ -17,6 +17,8 @@ fn action(edit: &SemanticEdit) -> &'static str {
         SemanticEdit::FillMeasureRests { .. } => "add a whole-measure rest",
         SemanticEdit::Respell { .. } => "respell the note",
         SemanticEdit::MoveSlurEnd { .. } => "move the slur end",
+        SemanticEdit::SplitEvent { .. } => "split the note value at the beat",
+        SemanticEdit::SplitBeam { .. } => "split the beam at the beat",
     }
 }
 
@@ -27,12 +29,7 @@ fn unsupported(edits: &[SemanticEdit], format: &str) -> Vec<Change> {
         .iter()
         .enumerate()
         .flat_map(|(index, edit)| {
-            let targets = match edit {
-                SemanticEdit::FillMeasureRests { measures, .. } => measures.clone(),
-                SemanticEdit::Respell { location, .. }
-                | SemanticEdit::MoveSlurEnd { location, .. } => vec![location.clone()],
-            };
-            targets
+            edit.targets()
                 .into_iter()
                 .map(|location| Change::skipped(index, location, reason.clone()))
                 .collect::<Vec<_>>()
