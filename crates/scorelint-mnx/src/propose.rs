@@ -3,7 +3,8 @@
 //!
 //! Every edit is applied on its own by the MNX writer, with the writer's usual
 //! re-checks, and the result is compared with the source. Only edits that
-//! apply in full become proposals. A patch replaces or adds values in place,
+//! apply in full, and only change a measure's beams or its existing
+//! sequences' content, become proposals. A patch replaces or adds values in place,
 //! appends to the end of an array with `-`, or inserts or removes array items
 //! at or after its own target. Proposals are listed from the end of the
 //! document back, so applying any subset in the listed order, one after
@@ -78,6 +79,26 @@ pub fn diff(path: &str, before: &Value, after: &Value, patch: &mut Vec<Value>) {
     }
 }
 
+/// Whether `path` lies in a part measure's `beams`, or in the `content` of
+/// one of its existing sequences. Hosts can commit such a patch as a
+/// measure edit; an edit that adds a sequence or changes voice settings, such
+/// as a whole-measure rest fill, is left to `scorelint fix`.
+fn measure_local(path: &str) -> bool {
+    let tokens: Vec<&str> = path.split('/').collect();
+    let number = |token: &str| {
+        !token.is_empty()
+            && token.bytes().all(|b| b.is_ascii_digit())
+            && (token == "0" || !token.starts_with('0'))
+    };
+    match tokens.as_slice() {
+        ["", "parts", part, "measures", measure, rest @ ..] if number(part) && number(measure) => {
+            matches!(rest, ["beams", ..])
+                || matches!(rest, ["sequences", sequence, "content", ..] if number(sequence))
+        }
+        _ => false,
+    }
+}
+
 /// The proposal set for `findings` reported on `input`, in the
 /// `scorelint-fix-proposals` format described in `docs/fix-proposals.md`.
 pub fn propose(input: &str, findings: &[Finding]) -> Result<Value> {
@@ -102,6 +123,12 @@ pub fn propose(input: &str, findings: &[Finding]) -> Result<Value> {
         let after: Value = serde_json::from_slice(&rewrite.source)?;
         let mut patch = Vec::new();
         diff("", &before, &after, &mut patch);
+        if !patch
+            .iter()
+            .all(|op| op["path"].as_str().is_some_and(measure_local))
+        {
+            continue;
+        }
         let Some(first) = patch.first().and_then(|op| op["path"].as_str()) else {
             continue;
         };

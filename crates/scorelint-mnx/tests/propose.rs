@@ -173,11 +173,16 @@ fn rhythm_fixes_apply_together_in_listed_order() {
         .iter()
         .any(|finding| finding.location.selector == "/parts/0/measures/2/sequences/0/content/1"));
 
-    let mut patched: Value = serde_json::from_str(&source).unwrap();
-    for op in proposals
+    let all: Vec<Value> = proposals
         .iter()
-        .flat_map(|p| p["patch"].as_array().unwrap())
-    {
+        .flat_map(|p| p["patch"].as_array().unwrap().clone())
+        .collect();
+    assert!(editor_commits(
+        &serde_json::from_str(&source).unwrap(),
+        &all
+    ));
+    let mut patched: Value = serde_json::from_str(&source).unwrap();
+    for op in &all {
         apply_operation(&mut patched, op);
     }
     let fixed = serde_json::to_string(&patched).unwrap();
@@ -251,4 +256,102 @@ fn events_referred_to_by_beams_are_not_split() {
         .any(|finding| finding.rule_id == "rhythm/strong-boundary"));
     let set = propose(&source, &found).unwrap();
     assert_eq!(set["proposals"], json!([]));
+}
+
+/// Mirrors the editor's `buildFixCommit`: every path is inside a part
+/// measure, and each touched measure changes only `beams` or the `content` of
+/// sequences it already has.
+fn editor_commits(before: &Value, patch: &[Value]) -> bool {
+    let mut after = before.clone();
+    let mut touched = Vec::new();
+    for op in patch {
+        let path = tokens(op["path"].as_str().unwrap());
+        if path.len() < 5 || path[0] != "parts" || path[2] != "measures" {
+            return false;
+        }
+        touched.push((
+            path[1].parse::<usize>().unwrap(),
+            path[3].parse::<usize>().unwrap(),
+        ));
+        apply_operation(&mut after, op);
+    }
+    touched.iter().all(|(part, measure)| {
+        let old = before["parts"][part]["measures"][measure]
+            .as_object()
+            .unwrap();
+        let new = after["parts"][part]["measures"][measure]
+            .as_object()
+            .unwrap();
+        old.keys().chain(new.keys()).all(|key| {
+            if old.get(key) == new.get(key) || key == "beams" {
+                return true;
+            }
+            let (Some(Value::Array(a)), Some(Value::Array(b))) = (old.get(key), new.get(key))
+            else {
+                return false;
+            };
+            key == "sequences"
+                && a.len() == b.len()
+                && a.iter().zip(b).all(|(x, y)| {
+                    let strip = |v: &Value| {
+                        let mut v = v.clone();
+                        v.as_object_mut().map(|m| m.remove("content"));
+                        v
+                    };
+                    strip(x) == strip(y)
+                })
+        })
+    })
+}
+
+#[test]
+fn fixes_the_editor_cannot_commit_are_not_proposed() {
+    let note = |base: &str, dots: u32| {
+        format!(
+            r#"{{"type":"event","duration":{{"base":"{base}","dots":{dots}}},"notes":[{{"pitch":{{"step":"C","octave":5}}}}]}}"#
+        )
+    };
+    let crossing = format!(
+        r#"{{"sequences":[{{"content":[{},{},{}]}}]}}"#,
+        note("eighth", 0),
+        note("half", 0),
+        note("quarter", 1)
+    );
+    let globals = [r#"{"time":{"count":4,"unit":4}}"#; 2].join(",");
+    let source = format!(
+        r#"{{"mnx":{{"version":1}},"global":{{"measures":[{globals}]}},"parts":[{{"id":"p","measures":[{{}},{crossing}]}}]}}"#
+    );
+    let config: Config = serde_json::from_value(json!({
+        "rules": { "rhythm/strong-boundary": "info", "voice/blank-measure": "warning" }
+    }))
+    .unwrap();
+    let findings = scorelint_rules::analyze(&parse(&source).unwrap(), &config)
+        .unwrap()
+        .findings;
+    let blank = findings
+        .iter()
+        .find(|finding| finding.rule_id == "voice/blank-measure")
+        .expect("blank measure is reported");
+    // The CLI writer can fill the measure, but only by adding a sequence.
+    let edit = blank.suggestion.as_ref().unwrap().edit.clone().unwrap();
+    let filled = apply(&source, &[edit]).unwrap();
+    assert!(filled
+        .changes
+        .iter()
+        .all(|change| change.status == scorelint_core::fix::ChangeStatus::Applied));
+
+    let set = propose(&source, &findings).unwrap();
+    let proposals = set["proposals"].as_array().unwrap();
+    let rules: Vec<_> = proposals
+        .iter()
+        .map(|p| p["ruleId"].as_str().unwrap())
+        .collect();
+    assert_eq!(rules, ["rhythm/strong-boundary"]);
+    let before: Value = serde_json::from_str(&source).unwrap();
+    for proposal in proposals {
+        assert!(editor_commits(
+            &before,
+            proposal["patch"].as_array().unwrap()
+        ));
+    }
 }

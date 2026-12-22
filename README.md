@@ -101,8 +101,10 @@ rest of the file is kept byte for byte.
 | `splitBeam` | `rhythm/beam-boundary` | yes | skipped |
 
 Hosts can preview MNX fixes before applying them: `proposeFixes` in the
-WebAssembly package returns each applicable fix as a JSON patch tied to its
-finding, as described in [Fix proposals](docs/fix-proposals.md).
+WebAssembly package returns each fix that only changes a measure's beams or
+sequence content as a JSON patch tied to its finding, as described in
+[Fix proposals](docs/fix-proposals.md). Whole-measure rest fills add a
+sequence, so they are applied only with `scorelint fix`.
 
 - **Whole-measure rests:** the staff must still be blank in that measure, the
   part must not share a layout staff, and the reader must fully represent the

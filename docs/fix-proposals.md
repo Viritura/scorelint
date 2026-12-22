@@ -49,6 +49,11 @@ to append to an array. The patch is the difference between the source and the
 result of the format writer applying that one edit, so it carries the
 writer's re-checks.
 
+Every patch path lies inside one part measure, in its `beams` or in the
+`content` of a sequence it already has, so a host can commit each proposal as
+a measure edit. An edit that would add or remove a sequence, or change
+anything else, is not proposed even when `scorelint fix` can apply it.
+
 ## Applying several proposals
 
 Proposals are listed in reverse document order. Each one changes or shifts
@@ -64,8 +69,11 @@ together with `scorelint fix`. Applying them in another order may not.
 | `rhythm/strong-boundary` | Split a note or rest into tied notes or separate rests at the crossed primary boundaries | the sequence's `content` |
 | `rhythm/beam-boundary` | Split a beam at the crossed beat boundaries, including its secondary beams | the measure's `beams` |
 | `spelling/*` | Respell a note | the note's `pitch` |
-| `slur/tie-interaction` | Move a slur end to the end of its tie chain | the slur |
-| `voice/blank-measure` | Fill an empty staff with a whole-measure rest | may add a sequence |
+| `slur/tie-interaction` | Move a slur end to the end of its tie chain | the slur on its event |
+
+`voice/blank-measure` rest fills are not proposed: the writer adds a sequence
+for the rest, which is outside the measure-edit scope above. Apply them with
+`scorelint fix`.
 
 A split is proposed only when every piece is a single note value (up to two
 dots). The writer skips it, and no proposal is returned, when:
