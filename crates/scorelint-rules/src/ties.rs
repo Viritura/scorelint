@@ -69,6 +69,10 @@ impl Rule for TiePitchRule {
         TIE_PITCH
     }
 
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags ties that connect notes of different pitches.")
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }

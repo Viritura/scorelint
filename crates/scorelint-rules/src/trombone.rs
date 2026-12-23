@@ -29,6 +29,10 @@ impl Rule for TromboneGlissRule {
         ID
     }
 
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags tenor trombone glissandos with no standard slide path on a single partial.")
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }

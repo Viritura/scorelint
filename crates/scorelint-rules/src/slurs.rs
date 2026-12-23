@@ -109,6 +109,14 @@ impl Rule for SlurTieInteractionRule {
         ID
     }
 
+    fn description(&self) -> Option<&'static str> {
+        Some("Checks whether phrase slurs end on the first or last tied note as configured.")
+    }
+
+    fn fixable(&self) -> bool {
+        true
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }

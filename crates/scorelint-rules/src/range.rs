@@ -29,6 +29,10 @@ impl Rule for RangeRule {
         ID
     }
 
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags sounding pitches outside the instrument's expected range.")
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }

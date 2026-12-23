@@ -255,6 +255,14 @@ impl Rule for ChromaticRule {
         CHROMATIC
     }
 
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags accidentals that make ascending or descending chromatic runs harder to read.")
+    }
+
+    fn fixable(&self) -> bool {
+        true
+    }
+
     fn messages(&self) -> &'static [MessageTemplate] {
         &[CLEARER_SPELLING]
     }
@@ -359,6 +367,14 @@ fn churn_alternative(
 impl Rule for ChurnRule {
     fn id(&self) -> &'static str {
         CHURN
+    }
+
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags adjacent accidental changes on the same note letter when another spelling fits the key.")
+    }
+
+    fn fixable(&self) -> bool {
+        true
     }
 
     fn messages(&self) -> &'static [MessageTemplate] {
@@ -490,6 +506,14 @@ fn unusual(name: &str, allow: &[String]) -> bool {
 impl Rule for MelodicIntervalRule {
     fn id(&self) -> &'static str {
         INTERVAL
+    }
+
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags melodic intervals spelled with an unexpected number of staff steps.")
+    }
+
+    fn fixable(&self) -> bool {
+        true
     }
 
     fn messages(&self) -> &'static [MessageTemplate] {

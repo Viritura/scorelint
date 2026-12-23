@@ -8,6 +8,7 @@ use crate::diagnostic::{Coverage, CoverageStatus, Finding, Report};
 use crate::model::Score;
 
 pub const API_VERSION: u32 = 1;
+pub const DEFAULT_LEVEL: Level = Level::Warning;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,12 +32,12 @@ pub struct PluginResponse {
 
 pub fn enabled(score: &Score, config: &Config, rule_id: &str) -> bool {
     if score.parts.is_empty() {
-        config.level(rule_id, None, Level::Warning) != Level::Off
+        config.level(rule_id, None, DEFAULT_LEVEL) != Level::Off
     } else {
         score
             .parts
             .iter()
-            .any(|part| config.level(rule_id, Some(&part.id), Level::Warning) != Level::Off)
+            .any(|part| config.level(rule_id, Some(&part.id), DEFAULT_LEVEL) != Level::Off)
     }
 }
 
