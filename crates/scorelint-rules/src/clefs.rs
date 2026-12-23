@@ -36,6 +36,10 @@ impl Rule for ClefRule {
         ID
     }
 
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags clefs that are unusual or disallowed for the instrument.")
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }

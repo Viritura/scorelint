@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::Value;
 use thiserror::Error;
 
@@ -17,6 +18,16 @@ pub trait Rule: Send + Sync {
     fn default_level(&self) -> Level;
     fn required_facts(&self) -> &'static [Fact];
     fn check(&self, score: &Score, config: &Config) -> RuleResult;
+
+    /// A short, user-facing description of what this rule checks.
+    fn description(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Whether this rule can suggest edits supported by the MNX proposal writer.
+    fn fixable(&self) -> bool {
+        false
+    }
 
     /// The rule's message templates. Each finding the rule reports with a
     /// `messageId` must use one of these.
@@ -60,12 +71,11 @@ pub enum AnalysisError {
     DuplicateRule(String),
 }
 
-/// Run the supplied rules with merged configuration and coverage reporting.
-pub fn analyze_with_rules(
-    score: &Score,
+fn resolve_config(
     config: &Config,
     rules: &[&dyn Rule],
-) -> Result<Report, AnalysisError> {
+    visit_preset: impl FnMut(&str, &Config),
+) -> Result<Config, AnalysisError> {
     let mut ids = BTreeSet::new();
     for rule in rules {
         if !ids.insert(rule.id()) {
@@ -73,8 +83,121 @@ pub fn analyze_with_rules(
         }
     }
     config.validate(&ids.iter().copied().collect::<Vec<_>>())?;
-    let effective = config.effective()?;
+    let effective = config.effective_with_presets(visit_preset)?;
     validate_options(&effective, config, rules)?;
+    Ok(effective)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleCatalog<'a> {
+    schema_version: u32,
+    kind: &'static str,
+    rules: Vec<RuleDescription<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuleDescription<'a> {
+    id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category: Option<&'static str>,
+    default_level: Level,
+    level: Level,
+    #[serde(flatten)]
+    source: LevelSource,
+    fixable: bool,
+    part_overrides: Vec<PartOverride>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "levelSource", rename_all = "lowercase")]
+enum LevelSource {
+    Default,
+    Preset { preset: String },
+    Config,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PartOverride {
+    part_id: String,
+    level: Level,
+}
+
+/// Describe the supplied rules and declared plugins without analyzing a score.
+pub fn describe_rules<'a>(
+    config: &'a Config,
+    rules: &[&dyn Rule],
+) -> Result<RuleCatalog<'a>, AnalysisError> {
+    let mut preset_levels = BTreeMap::new();
+    let effective = resolve_config(config, rules, |name, preset| {
+        for (id, setting) in &preset.rules {
+            if setting.level.is_some() {
+                preset_levels.insert(id.clone(), name.to_owned());
+            }
+        }
+    })?;
+    let mut describe = |id, description, category, default_level, fixable| RuleDescription {
+        id,
+        description,
+        category,
+        default_level,
+        level: effective.level(id, None, default_level),
+        source: if config.rules.get(id).is_some_and(|s| s.level.is_some()) {
+            LevelSource::Config
+        } else if let Some(preset) = preset_levels.remove(id) {
+            LevelSource::Preset { preset }
+        } else {
+            LevelSource::Default
+        },
+        fixable,
+        part_overrides: effective
+            .parts
+            .iter()
+            .filter_map(|(part_id, part)| {
+                part.rules.get(id)?.level.map(|level| PartOverride {
+                    part_id: part_id.clone(),
+                    level,
+                })
+            })
+            .collect(),
+    };
+    let mut entries: Vec<_> = rules
+        .iter()
+        .map(|rule| {
+            describe(
+                rule.id(),
+                rule.description(),
+                rule.id().split_once('/').map(|(category, _)| category),
+                rule.default_level(),
+                rule.fixable(),
+            )
+        })
+        .collect();
+    entries.extend(
+        config
+            .plugins
+            .keys()
+            .map(|id| describe(id, None, None, crate::plugin::DEFAULT_LEVEL, false)),
+    );
+    entries.sort_unstable_by_key(|rule| rule.id);
+    Ok(RuleCatalog {
+        schema_version: 1,
+        kind: "scorelint-rules",
+        rules: entries,
+    })
+}
+
+/// Run the supplied rules with merged configuration and coverage reporting.
+pub fn analyze_with_rules(
+    score: &Score,
+    config: &Config,
+    rules: &[&dyn Rule],
+) -> Result<Report, AnalysisError> {
+    let effective = resolve_config(config, rules, |_, _| {})?;
     let config = &effective;
 
     let mut findings = Vec::new();

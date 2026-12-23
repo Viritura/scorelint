@@ -127,6 +127,12 @@ impl Rule for TransposedKeyRule {
         KEY
     }
 
+    fn description(&self) -> Option<&'static str> {
+        Some(
+            "Checks that a transposing instrument's written key signature matches the concert key.",
+        )
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }
@@ -220,6 +226,10 @@ impl Rule for TransposedKeyRule {
 impl Rule for TranspositionRule {
     fn id(&self) -> &'static str {
         TRANSPOSITION
+    }
+
+    fn description(&self) -> Option<&'static str> {
+        Some("Checks that written pitches transpose by an interval expected for the instrument.")
     }
 
     fn default_level(&self) -> Level {

@@ -78,6 +78,6 @@ if (kind === "platform") {
     }
     fs.writeFileSync(path.join(output, "web", "package.json"), '{"type":"module"}\n');
     fs.writeFileSync(path.join(output, "node", "index.mjs"),
-      'import bindings from "./scorelint_wasm.js";\nexport const { analyze, analyzeMscz, analyzeMxl } = bindings;\n');
+      'import bindings from "./scorelint_wasm.js";\nexport const { analyze, analyzeMscz, analyzeMxl, describeRules } = bindings;\n');
   }
 }

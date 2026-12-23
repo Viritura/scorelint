@@ -90,6 +90,10 @@ impl Rule for StringStopsRule {
         ID
     }
 
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags bowed-string chords with no fingering on adjacent strings within the allowed hand stretch.")
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }

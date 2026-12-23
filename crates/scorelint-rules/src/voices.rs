@@ -214,6 +214,10 @@ impl Rule for SecondaryWithoutPrimaryRule {
         SECONDARY
     }
 
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags secondary voices carrying notes while the primary voice is empty for consecutive measures.")
+    }
+
     fn messages(&self) -> &'static [MessageTemplate] {
         &[SECONDARY_ONLY]
     }
@@ -319,6 +323,10 @@ impl Rule for SecondaryWithoutPrimaryRule {
 impl Rule for StrayRestRule {
     fn id(&self) -> &'static str {
         STRAY_REST
+    }
+
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags potentially redundant rests in secondary or rest-only voices.")
     }
 
     fn messages(&self) -> &'static [MessageTemplate] {
@@ -512,6 +520,10 @@ impl Rule for StrayRestRule {
 impl Rule for EmptyVoiceRule {
     fn id(&self) -> &'static str {
         EMPTY_VOICE
+    }
+
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags voices containing only space when another voice on the same staff has notes.")
     }
 
     fn messages(&self) -> &'static [MessageTemplate] {

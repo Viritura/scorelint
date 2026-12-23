@@ -238,6 +238,10 @@ impl Rule for BlankMeasureRule {
         BLANK
     }
 
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags measures where a staff has no notes, rests, or space.")
+    }
+
     fn messages(&self) -> &'static [MessageTemplate] {
         &[BLANK_MEASURE, BLANK_MEASURES, CUE_MEASURE, CUE_MEASURES]
     }

@@ -499,6 +499,9 @@ and `analyzeMxl(bytes, configJson)` takes a compressed MusicXML `.mxl`.
 `proposeFixes(source, "mnx", configJson)` returns
 [fix proposals](docs/fix-proposals.md) as JSON patches. External plugins are marked `notChecked` in this environment.
 
+`describeRules(configJson)` returns the [rule catalog API](npm/scorelint-wasm/README.md#rule-catalog)
+as JSON without a score, including rule descriptions, level sources, and part overrides.
+
 To create JavaScript bindings, use the `wasm-bindgen-cli` version matching the
 `wasm-bindgen` version in `Cargo.lock`:
 
