@@ -10,11 +10,11 @@ description = "WebAssembly bindings for Scorelint."
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-scorelint-core = { version = "0.1.0", path = "../scorelint-core" }
-scorelint-rules = { version = "0.1.0", path = "../scorelint-rules" }
-scorelint-mnx = { version = "0.1.0", path = "../scorelint-mnx" }
-scorelint-musescore = { version = "0.1.0", path = "../scorelint-musescore" }
-scorelint-musicxml = { version = "0.1.0", path = "../scorelint-musicxml" }
+scorelint-core = { version = "0.2.0", path = "../scorelint-core" }
+scorelint-rules = { version = "0.2.0", path = "../scorelint-rules" }
+scorelint-mnx = { version = "0.2.0", path = "../scorelint-mnx" }
+scorelint-musescore = { version = "0.2.0", path = "../scorelint-musescore" }
+scorelint-musicxml = { version = "0.2.0", path = "../scorelint-musicxml" }
 serde_json.workspace = true
 wasm-bindgen = "0.2"
 
