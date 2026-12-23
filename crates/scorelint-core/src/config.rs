@@ -255,6 +255,13 @@ impl Config {
 
     /// Compose built-in parents with this configuration layered on top.
     pub fn effective(&self) -> Result<Config, ConfigError> {
+        self.effective_with_presets(|_, _| {})
+    }
+
+    pub(crate) fn effective_with_presets(
+        &self,
+        mut visit_preset: impl FnMut(&str, &Config),
+    ) -> Result<Config, ConfigError> {
         let mut config = Config::default();
         for parent in self
             .parents()?
@@ -263,10 +270,10 @@ impl Config {
             let name = parent
                 .strip_prefix("scorelint:")
                 .ok_or_else(|| ConfigError::LocalExtension(parent.clone()))?;
-            config.overlay(
-                crate::presets::preset(name)
-                    .ok_or_else(|| ConfigError::UnknownPreset(parent.clone()))?,
-            );
+            let preset = crate::presets::preset(name)
+                .ok_or_else(|| ConfigError::UnknownPreset(parent.clone()))?;
+            visit_preset(&parent, &preset);
+            config.overlay(preset);
         }
         let mut local = self.clone();
         local.preset = None;

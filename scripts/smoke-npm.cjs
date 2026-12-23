@@ -115,6 +115,20 @@ async function main() {
     const bindings = installedRequire("@viritura/scorelint-wasm");
     const score = fs.readFileSync(path.join(root, "fixtures", "orchestral-demo.mnx"), "utf8");
     assert.ok(JSON.parse(bindings.analyze(score, "mnx", "{}")).findings.length);
+    const catalog = JSON.parse(bindings.describeRules(JSON.stringify({
+      rules: { "rhythm/beam-boundary": "error" },
+      parts: { P3: { rules: { "rhythm/beam-boundary": "off" } } },
+    })));
+    assert.equal(catalog.schemaVersion, 1);
+    assert.equal(catalog.kind, "scorelint-rules");
+    const beam = catalog.rules.find((rule) => rule.id === "rhythm/beam-boundary");
+    assert.ok(beam.description.length);
+    assert.equal(beam.category, "rhythm");
+    assert.equal(beam.level, "error");
+    assert.equal(beam.levelSource, "config");
+    assert.equal(beam.fixable, true);
+    assert.deepEqual(beam.partOverrides, [{ partId: "P3", level: "off" }]);
+    assert.throws(() => bindings.describeRules('{"rules":{"typo":"error"}}'), /unknown rule/);
     checkProposals(bindings);
     assert.throws(() => bindings.analyzeMxl(new Uint8Array([1, 2, 3]), "{}"), /ZIP/i);
     const entry = installedRequire.resolve("@viritura/scorelint-wasm");
@@ -125,9 +139,10 @@ async function main() {
     try {
       const nodeTest = path.join(scriptsDir, "node.mjs");
       fs.writeFileSync(nodeTest, `
-import { analyze } from "@viritura/scorelint-wasm";
+import { analyze, describeRules } from "@viritura/scorelint-wasm";
 import { readFileSync } from "node:fs";
 if (!JSON.parse(analyze(readFileSync(0, "utf8"), "mnx", "{}")).findings.length) process.exit(1);
+if (JSON.parse(describeRules("{}")).kind !== "scorelint-rules") process.exit(2);
 `);
       const node = spawnSync(process.execPath, [nodeTest], { encoding: "utf8", input: score });
       assert.equal(node.status, 0, node.stderr);
@@ -135,7 +150,7 @@ if (!JSON.parse(analyze(readFileSync(0, "utf8"), "mnx", "{}")).findings.length) 
       fs.writeFileSync(browserTest, `
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-import { initSync, analyze, proposeFixes } from "@viritura/scorelint-wasm";
+import { initSync, analyze, proposeFixes, describeRules } from "@viritura/scorelint-wasm";
 const require = createRequire(import.meta.url);
 initSync({ module: readFileSync(require.resolve("@viritura/scorelint-wasm/scorelint_wasm_bg.wasm")) });
 if (!JSON.parse(analyze(readFileSync(0, "utf8"), "mnx", "{}")).findings.length) process.exit(1);
@@ -143,6 +158,7 @@ if (typeof proposeFixes !== "function") process.exit(2);
 const proposals = JSON.parse(proposeFixes(readFileSync(process.argv[2], "utf8"), "mnx",
   JSON.stringify({ rules: { "rhythm/strong-boundary": "info", "rhythm/beam-boundary": "info" } })));
 if (proposals.kind !== "scorelint-fix-proposals" || proposals.proposals.length !== 4) process.exit(3);
+if (JSON.parse(describeRules("{}")).kind !== "scorelint-rules") process.exit(4);
 `);
       const browser = spawnSync(process.execPath,
         ["--conditions=browser", browserTest, path.join(root, "fixtures", "rhythm-fixes.mnx")],

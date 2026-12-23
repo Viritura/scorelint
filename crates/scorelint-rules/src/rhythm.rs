@@ -183,6 +183,14 @@ impl Rule for MidBarRule {
         MID_BAR
     }
 
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags notes and rests that obscure a strong beat boundary.")
+    }
+
+    fn fixable(&self) -> bool {
+        true
+    }
+
     fn default_level(&self) -> Level {
         Level::Off
     }
@@ -310,6 +318,14 @@ impl Rule for MidBarRule {
 impl Rule for BeamRule {
     fn id(&self) -> &'static str {
         BEAMS
+    }
+
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags explicitly notated beams that cross a strong beat boundary.")
+    }
+
+    fn fixable(&self) -> bool {
+        true
     }
 
     fn default_level(&self) -> Level {
