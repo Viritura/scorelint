@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use scorelint_core::clef;
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::Finding;
+use scorelint_core::diagnostic::{Finding, MessageTemplate};
 use scorelint_core::model::{Fact, Score};
 
 use scorelint_core::rules::validate_typed;
@@ -13,6 +13,11 @@ use scorelint_core::{Rule, RuleResult};
 
 pub struct ClefRule;
 const ID: &str = "orchestral/clef";
+
+const NOT_IN_CONVENTION: MessageTemplate = MessageTemplate::new(
+    "notInConvention",
+    "{{clef}} is not in this part's clef convention",
+);
 
 /// Clef name to level; `off` allows the clef.
 type ClefPolicy = BTreeMap<String, Level>;
@@ -37,6 +42,10 @@ impl Rule for ClefRule {
 
     fn required_facts(&self) -> &'static [Fact] {
         &[Fact::Instrument, Fact::Clef]
+    }
+
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[NOT_IN_CONVENTION]
     }
 
     fn validate_options(&self, options: &Value) -> Result<(), String> {
@@ -102,10 +111,11 @@ impl Rule for ClefRule {
                 let displayed = name.unwrap_or_else(|| {
                     format!("{} clef at position {}", change.sign, change.staff_position)
                 });
-                let mut finding = Finding::new(
+                let mut finding = Finding::from_template(
                     ID,
                     "convention",
-                    format!("{displayed} is not in this part's clef convention"),
+                    &NOT_IN_CONVENTION,
+                    [("clef", displayed)],
                     change.location.clone(),
                 );
                 finding.level = level;

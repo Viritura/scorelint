@@ -18,6 +18,11 @@ use serde_json::Value;
 use crate::value::invalid;
 use crate::{parse, Result};
 
+mod split;
+
+pub(crate) use split::pointer_key;
+use split::{split_beam, split_event};
+
 /// Apply the edits this writer supports to `input`. Unsupported edits and
 /// targets that are no longer safe to change are reported as skipped. An error
 /// means the input could not be read, and nothing should be written.
@@ -29,8 +34,13 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
     let mut respelled = BTreeMap::new();
     let mut moved = BTreeMap::new();
     let mut changes = Vec::new();
+    let mut splits = Vec::new();
     for (index, edit) in edits.iter().enumerate() {
         match edit {
+            SemanticEdit::SplitEvent { location, .. }
+            | SemanticEdit::SplitBeam { location, .. } => {
+                splits.push((index, location));
+            }
             SemanticEdit::FillMeasureRests { staff, measures } => {
                 for location in measures {
                     let status = match fill(&score, &root, &mut text, *staff, location, &filled) {
@@ -90,6 +100,35 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
             }
         }
     }
+    // Splits insert or remove array items, so they run last and from the end
+    // of the document back, which keeps every earlier selector valid.
+    splits.sort_by_key(|split| std::cmp::Reverse(pointer_key(&split.1.selector)));
+    let mut split_targets = BTreeSet::new();
+    for (index, location) in splits {
+        let result = if split_targets.insert(location.selector.clone()) {
+            match &edits[index] {
+                SemanticEdit::SplitEvent { durations, .. } => {
+                    split_event(&score, &mut text, location, durations)
+                }
+                SemanticEdit::SplitBeam { at, .. } => split_beam(&score, &mut text, location, at),
+                _ => unreachable!("only splits are deferred"),
+            }
+        } else {
+            Err(format!(
+                "{} was already split by an earlier edit",
+                location.selector
+            ))
+        };
+        changes.push(Change {
+            edit: index,
+            location: location.clone(),
+            status: match result {
+                Ok(()) => ChangeStatus::Applied,
+                Err(reason) => ChangeStatus::Skipped { reason },
+            },
+        });
+    }
+    changes.sort_by_key(|change| change.edit);
     verify(&text, &filled, &respelled, &moved)?;
     Ok(Rewrite {
         source: text.into_bytes(),

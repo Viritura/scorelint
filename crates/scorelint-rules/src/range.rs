@@ -1,11 +1,16 @@
 use scorelint_core::config::{Config, Level, PitchRange};
-use scorelint_core::diagnostic::Finding;
+use scorelint_core::diagnostic::{Finding, MessageTemplate};
 use scorelint_core::model::{Fact, Score};
 
 use scorelint_core::{Rule, RuleResult};
 
 pub struct RangeRule;
 const ID: &str = "orchestral/range";
+
+const OUTSIDE_RANGE: MessageTemplate = MessageTemplate::new(
+    "outsideRange",
+    "Sounding MIDI pitch {{pitch}} is outside the configured range {{min}}-{{max}}",
+);
 
 fn standard_range(id: &str) -> Option<PitchRange> {
     let (min_midi, max_midi) = match id {
@@ -30,6 +35,10 @@ impl Rule for RangeRule {
 
     fn required_facts(&self) -> &'static [Fact] {
         &[Fact::Instrument, Fact::SoundingPitch]
+    }
+
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[OUTSIDE_RANGE]
     }
 
     fn check(&self, score: &Score, config: &Config) -> RuleResult {
@@ -64,13 +73,15 @@ impl Rule for RangeRule {
                 if midi >= range.min_midi && midi <= range.max_midi {
                     continue;
                 }
-                let mut finding = Finding::new(
+                let mut finding = Finding::from_template(
                     ID,
                     "playability",
-                    format!(
-                        "Sounding MIDI pitch {midi} is outside the configured range {}-{}",
-                        range.min_midi, range.max_midi
-                    ),
+                    &OUTSIDE_RANGE,
+                    [
+                        ("pitch", midi.to_string()),
+                        ("min", range.min_midi.to_string()),
+                        ("max", range.max_midi.to_string()),
+                    ],
                     note.location.clone(),
                 );
                 finding.assumptions.push(

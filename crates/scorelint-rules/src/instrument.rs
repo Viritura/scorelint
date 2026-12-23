@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::Finding;
+use scorelint_core::diagnostic::{Finding, MessageTemplate};
 use scorelint_core::model::{Fact, Score, Transposition};
 
 use scorelint_core::rules::validate_typed;
@@ -15,6 +15,19 @@ pub struct TranspositionRule;
 
 const KEY: &str = "instrument/transposed-key";
 const TRANSPOSITION: &str = "instrument/transposition";
+
+const CONCERT_KEY: MessageTemplate = MessageTemplate::new(
+    "concertKey",
+    "Key signature is at concert pitch ({{written}}) on a transposing staff; the written key should have {{expected}}",
+);
+const WRONG_KEY: MessageTemplate = MessageTemplate::new(
+    "wrongKey",
+    "Key signature shows {{written}}, but the concert key transposed for this instrument has {{expected}}",
+);
+const UNEXPECTED_TRANSPOSITION: MessageTemplate = MessageTemplate::new(
+    "unexpectedTransposition",
+    "Part {{actual}}, but {{instrument}} normally {{expected}}",
+);
 
 /// Accepted transpositions per sound ID, usually supplied by a preset. The
 /// first entry is the one named in messages.
@@ -126,6 +139,10 @@ impl Rule for TransposedKeyRule {
         &[Fact::Key]
     }
 
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[CONCERT_KEY, WRONG_KEY]
+    }
+
     fn check(&self, score: &Score, config: &Config) -> RuleResult {
         let mut result = RuleResult::default();
         for part in &score.parts {
@@ -169,21 +186,21 @@ impl Rule for TransposedKeyRule {
                     continue;
                 }
                 let expected = simplest_key(expected);
-                let shown = key_name(key.written_fifths);
-                let message = if key.written_fifths == concert {
-                    format!(
-                        "Key signature is at concert pitch ({shown}) on a transposing staff; \
-                         the written key should have {}",
-                        key_name(expected)
-                    )
+                let template = if key.written_fifths == concert {
+                    &CONCERT_KEY
                 } else {
-                    format!(
-                        "Key signature shows {shown}, but the concert key transposed for this \
-                         instrument has {}",
-                        key_name(expected)
-                    )
+                    &WRONG_KEY
                 };
-                let mut finding = Finding::new(KEY, "setup", message, key.location.clone());
+                let mut finding = Finding::from_template(
+                    KEY,
+                    "setup",
+                    template,
+                    [
+                        ("written", key_name(key.written_fifths)),
+                        ("expected", key_name(expected)),
+                    ],
+                    key.location.clone(),
+                );
                 finding
                     .assumptions
                     .push(format!("instrument {}", describe(transposition)));
@@ -211,6 +228,10 @@ impl Rule for TranspositionRule {
 
     fn required_facts(&self) -> &'static [Fact] {
         &[Fact::Instrument]
+    }
+
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[UNEXPECTED_TRANSPOSITION]
     }
 
     fn validate_options(&self, options: &Value) -> Result<(), String> {
@@ -247,14 +268,15 @@ impl Rule for TranspositionRule {
             if standard.contains(&transposition) {
                 continue;
             }
-            let mut finding = Finding::new(
+            let mut finding = Finding::from_template(
                 TRANSPOSITION,
                 "setup",
-                format!(
-                    "Part {}, but {instrument} normally {}",
-                    describe(transposition),
-                    describe(standard[0])
-                ),
+                &UNEXPECTED_TRANSPOSITION,
+                [
+                    ("actual", describe(transposition)),
+                    ("instrument", instrument.to_owned()),
+                    ("expected", describe(standard[0])),
+                ],
                 part.location.clone(),
             );
             finding.assumptions.push(source.to_owned());

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde_json::Value;
 
-use scorelint_core::diagnostic::{Confidence, Finding, SemanticEdit, Suggestion};
+use scorelint_core::diagnostic::{Confidence, Finding, MessageTemplate, SemanticEdit, Suggestion};
 use scorelint_core::model::{Event, Fact, Note, Score, SourceLocation, Tie};
 use scorelint_core::rules::validate_typed;
 use scorelint_core::{Config, Level, Rule, RuleResult};
@@ -11,6 +11,23 @@ use scorelint_core::{Config, Level, Rule, RuleResult};
 pub struct SlurTieInteractionRule;
 
 const ID: &str = "slur/tie-interaction";
+
+const CHORD_TIED_FROM_EARLIER: MessageTemplate = MessageTemplate::new(
+    "chordTiedFromEarlier",
+    "A phrase slur targets a chord with a note tied from an earlier note; review the intended ending",
+);
+const ENDS_AFTER_TIE_START: MessageTemplate = MessageTemplate::new(
+    "endsAfterTieStart",
+    "A phrase slur ends after the first note of its target note's tie chain",
+);
+const CHORD_TIED_BEYOND: MessageTemplate = MessageTemplate::new(
+    "chordTiedBeyond",
+    "A phrase slur targets a chord with a note tied beyond the slur endpoint; review the intended ending",
+);
+const ENDS_BEFORE_TIE_END: MessageTemplate = MessageTemplate::new(
+    "endsBeforeTieEnd",
+    "A phrase slur ends before the end of its target note's tie chain",
+);
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -104,6 +121,15 @@ impl Rule for SlurTieInteractionRule {
         &[Fact::Slurs, Fact::Ties, Fact::TieEndpoints]
     }
 
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[
+            CHORD_TIED_FROM_EARLIER,
+            ENDS_AFTER_TIE_START,
+            CHORD_TIED_BEYOND,
+            ENDS_BEFORE_TIE_END,
+        ]
+    }
+
     fn check(&self, score: &Score, config: &Config) -> RuleResult {
         let mut result = RuleResult::default();
         for part in &score.parts {
@@ -159,14 +185,14 @@ impl Rule for SlurTieInteractionRule {
                     continue;
                 }
                 let ambiguous = chains.len() != 1;
-                let mut finding = Finding::new(
+                let mut finding = Finding::from_fixed_template(
                     ID,
                     "notation",
                     match (reverse, ambiguous) {
-                        (true, true) => "A phrase slur targets a chord with a note tied from an earlier note; review the intended ending",
-                        (true, false) => "A phrase slur ends after the first note of its target note's tie chain",
-                        (false, true) => "A phrase slur targets a chord with a note tied beyond the slur endpoint; review the intended ending",
-                        (false, false) => "A phrase slur ends before the end of its target note's tie chain",
+                        (true, true) => &CHORD_TIED_FROM_EARLIER,
+                        (true, false) => &ENDS_AFTER_TIE_START,
+                        (false, true) => &CHORD_TIED_BEYOND,
+                        (false, false) => &ENDS_BEFORE_TIE_END,
                     },
                     slur.location.clone(),
                 );

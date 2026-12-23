@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::{Confidence, Finding, SemanticEdit, Suggestion};
+use scorelint_core::diagnostic::{Confidence, Finding, MessageTemplate, SemanticEdit, Suggestion};
 use scorelint_core::model::{EventKind, Fact, Measure, Part, Score, SourceLocation};
 use scorelint_core::rules::validate_typed;
 use scorelint_core::{Rule, RuleResult};
@@ -17,6 +17,23 @@ use scorelint_core::{Rule, RuleResult};
 pub struct BlankMeasureRule;
 
 const BLANK: &str = "voice/blank-measure";
+
+const BLANK_MEASURE: MessageTemplate = MessageTemplate::new(
+    "blankMeasure",
+    "On staff {{staff}}, measure {{measure}} has no notes or rests; standard practice prints a whole-measure rest",
+);
+const BLANK_MEASURES: MessageTemplate = MessageTemplate::new(
+    "blankMeasures",
+    "On staff {{staff}}, measures {{first}} to {{last}} have no notes or rests; standard practice prints a whole-measure rest",
+);
+const CUE_MEASURE: MessageTemplate = MessageTemplate::new(
+    "possibleCue",
+    "On staff {{staff}}, measure {{measure}} has no notes or rests, directly before an entrance that follows rests; an edition may print cue notes here that the source does not contain",
+);
+const CUE_MEASURES: MessageTemplate = MessageTemplate::new(
+    "possibleCues",
+    "On staff {{staff}}, measures {{first}} to {{last}} have no notes or rests, directly before an entrance that follows rests; an edition may print cue notes here that the source does not contain",
+);
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -104,14 +121,6 @@ fn measure_location(measure: &Measure, staff: u32) -> SourceLocation {
     location
 }
 
-fn span(measures: &[&Measure]) -> String {
-    match measures {
-        [only] => format!("measure {}", only.number),
-        [first, .., last] => format!("measures {} to {}", first.number, last.number),
-        [] => String::new(),
-    }
-}
-
 struct Run<'a> {
     staff: u32,
     measures: Vec<&'a Measure>,
@@ -128,18 +137,24 @@ fn finding(run: &Run<'_>, options: &BlankOptions) -> Finding {
         && length <= options.cue_gap_measures
         && run.before == Some(Content::Silent)
         && run.after == Some(Content::Music);
-    let what = if length == 1 {
-        "has no notes or rests"
-    } else {
-        "have no notes or rests"
+    let staff = ("staff", run.staff.to_string());
+    let (template, data) = match (run.measures.as_slice(), possible_cue) {
+        ([only], cue) => (
+            if cue { &CUE_MEASURE } else { &BLANK_MEASURE },
+            vec![staff, ("measure", only.number.to_string())],
+        ),
+        ([first, .., last], cue) => (
+            if cue { &CUE_MEASURES } else { &BLANK_MEASURES },
+            vec![
+                staff,
+                ("first", first.number.to_string()),
+                ("last", last.number.to_string()),
+            ],
+        ),
+        ([], _) => unreachable!("a blank run has at least one measure"),
     };
-    let mut message = format!("On staff {}, {} {what}", run.staff, span(&run.measures));
-    let mut finding;
+    let mut finding = Finding::from_template(BLANK, "voices", template, data, location);
     if possible_cue {
-        message.push_str(
-            ", directly before an entrance that follows rests; an edition may print cue notes here that the source does not contain",
-        );
-        finding = Finding::new(BLANK, "voices", message, location);
         finding.confidence = Some(Confidence::Low);
         finding
             .evidence
@@ -148,8 +163,6 @@ fn finding(run: &Run<'_>, options: &BlankOptions) -> Finding {
             .assumptions
             .push("No fill is offered: rests would hide that cue notes may be missing".to_owned());
     } else {
-        message.push_str("; standard practice prints a whole-measure rest");
-        finding = Finding::new(BLANK, "voices", message, location);
         finding.confidence = Some(Confidence::Medium);
         if run.beside_other_staff {
             finding
@@ -223,6 +236,10 @@ fn check_part(part: &Part, unknown: &[bool], options: &BlankOptions, findings: &
 impl Rule for BlankMeasureRule {
     fn id(&self) -> &'static str {
         BLANK
+    }
+
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[BLANK_MEASURE, BLANK_MEASURES, CUE_MEASURE, CUE_MEASURES]
     }
 
     fn default_level(&self) -> Level {

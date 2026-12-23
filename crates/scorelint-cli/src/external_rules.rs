@@ -153,6 +153,9 @@ pub fn run(score: &Score, config: &Config, report: &mut Report) -> Result<(), St
                     }
                 }
                 finding.severity = severity;
+                // Plugins declare no message templates, so their text is free-form.
+                finding.message_id = None;
+                finding.data.clear();
                 report.findings.push(finding);
             }
         }

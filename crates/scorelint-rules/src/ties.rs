@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::Finding;
+use scorelint_core::diagnostic::{Finding, MessageTemplate};
 use scorelint_core::model::{Fact, Score, Tie};
 
 use scorelint_core::rules::validate_typed;
@@ -11,6 +11,13 @@ use scorelint_core::{Rule, RuleResult};
 pub struct TiePitchRule;
 
 const TIE_PITCH: &str = "rhythm/tie-pitch";
+
+const DIFFERENT_PITCH: MessageTemplate =
+    MessageTemplate::new("differentPitch", "A tie links {{from}} to {{to}}");
+const ENHARMONIC: MessageTemplate = MessageTemplate::new(
+    "enharmonic",
+    "A tie links {{from}} to its enharmonic {{to}}",
+);
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -34,17 +41,24 @@ fn describe(midi: Option<i16>, written: Option<scorelint_core::pitch::Pitch>) ->
     }
 }
 
-/// The finding message, or None when the tie joins the same pitch.
-fn mismatch(tie: &Tie, allow_enharmonic: bool) -> Option<String> {
-    let from = describe(tie.start_midi, tie.start_written);
-    let to = describe(tie.end_midi, tie.end_written);
+/// The finding template and its data, or None when the tie joins the same pitch.
+fn mismatch(
+    tie: &Tie,
+    allow_enharmonic: bool,
+) -> Option<(&'static MessageTemplate, [(&'static str, String); 2])> {
+    let data = || {
+        [
+            ("from", describe(tie.start_midi, tie.start_written)),
+            ("to", describe(tie.end_midi, tie.end_written)),
+        ]
+    };
     match (tie.start_midi, tie.end_midi) {
-        (Some(a), Some(b)) if a != b => Some(format!("A tie links {from} to {to}")),
+        (Some(a), Some(b)) if a != b => Some((&DIFFERENT_PITCH, data())),
         (Some(_), Some(_)) if !allow_enharmonic => {
             let (Some(a), Some(b)) = (tie.start_written, tie.end_written) else {
                 return None;
             };
-            (a != b).then(|| format!("A tie links {from} to its enharmonic {to}"))
+            (a != b).then(|| (&ENHARMONIC, data()))
         }
         _ => None,
     }
@@ -61,6 +75,10 @@ impl Rule for TiePitchRule {
 
     fn required_facts(&self) -> &'static [Fact] {
         &[Fact::TieEndpoints, Fact::SoundingPitch]
+    }
+
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[DIFFERENT_PITCH, ENHARMONIC]
     }
 
     fn validate_options(&self, options: &Value) -> Result<(), String> {
@@ -94,11 +112,16 @@ impl Rule for TiePitchRule {
                     ));
                     continue;
                 }
-                let Some(message) = mismatch(tie, options.allow_enharmonic) else {
+                let Some((template, data)) = mismatch(tie, options.allow_enharmonic) else {
                     continue;
                 };
-                let mut finding =
-                    Finding::new(TIE_PITCH, "correctness", message, tie.location.clone());
+                let mut finding = Finding::from_template(
+                    TIE_PITCH,
+                    "correctness",
+                    template,
+                    data,
+                    tie.location.clone(),
+                );
                 finding.related_locations.push(tie.target.clone());
                 result.findings.push(finding);
             }

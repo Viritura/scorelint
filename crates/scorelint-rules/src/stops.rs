@@ -1,11 +1,16 @@
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::Finding;
+use scorelint_core::diagnostic::{Finding, MessageTemplate};
 use scorelint_core::model::{EventKind, Fact, Score};
 
 use scorelint_core::{Rule, RuleResult};
 
 pub struct StringStopsRule;
 const ID: &str = "orchestral/string-stops";
+
+const NO_FINGERING: MessageTemplate = MessageTemplate::new(
+    "noFingering",
+    "No fingering was found by the simplified adjacent-string model",
+);
 
 fn standard_strings(id: &str) -> Option<&'static [i16]> {
     match id {
@@ -93,6 +98,10 @@ impl Rule for StringStopsRule {
         &[Fact::Instrument, Fact::SoundingPitch]
     }
 
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[NO_FINGERING]
+    }
+
     fn check(&self, score: &Score, config: &Config) -> RuleResult {
         let mut result = RuleResult::default();
         for part in &score.parts {
@@ -151,10 +160,10 @@ impl Rule for StringStopsRule {
                 if assignment_exists(&pitches, strings, max_spread) {
                     continue;
                 }
-                let mut finding = Finding::new(
+                let mut finding = Finding::from_fixed_template(
                     ID,
                     "playability",
-                    "No fingering was found by the simplified adjacent-string model",
+                    &NO_FINGERING,
                     event.location.clone(),
                 );
                 finding.assumptions.push(format!(

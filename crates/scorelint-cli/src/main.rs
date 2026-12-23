@@ -283,7 +283,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
     }
     let failed = files.iter().any(|file| fails(&file.report, args.strict));
     let output = Output {
-        schema_version: 1,
+        schema_version: scorelint_core::SCHEMA_VERSION,
         files,
     };
     match args.format {

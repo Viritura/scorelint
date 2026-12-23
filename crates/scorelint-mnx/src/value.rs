@@ -99,27 +99,39 @@ pub fn divide(a: Time, b: Time, path: &str) -> Result<Time> {
         .ok_or_else(|| invalid(path, "invalid or excessively precise tuplet ratio"))
 }
 
+const BASES: [(&str, i64, i64); 17] = [
+    ("duplexMaxima", 16, 1),
+    ("maxima", 8, 1),
+    ("longa", 4, 1),
+    ("breve", 2, 1),
+    ("whole", 1, 1),
+    ("half", 1, 2),
+    ("quarter", 1, 4),
+    ("eighth", 1, 8),
+    ("16th", 1, 16),
+    ("32nd", 1, 32),
+    ("64th", 1, 64),
+    ("128th", 1, 128),
+    ("256th", 1, 256),
+    ("512th", 1, 512),
+    ("1024th", 1, 1024),
+    ("2048th", 1, 2048),
+    ("4096th", 1, 4096),
+];
+
+/// The MNX name of an undotted note value, such as `quarter`.
+pub fn base_name(base: Time) -> Option<&'static str> {
+    BASES
+        .iter()
+        .find(|(_, numerator, denominator)| Time::new(*numerator, *denominator) == base)
+        .map(|(name, _, _)| *name)
+}
+
 pub fn note_value(value: &Value, path: &str) -> Result<Time> {
     let base = string(required(value, "base", path)?, &format!("{path}/base"))?;
-    let duration = match base {
-        "duplexMaxima" => Time::from_integer(16),
-        "maxima" => Time::from_integer(8),
-        "longa" => Time::from_integer(4),
-        "breve" => Time::from_integer(2),
-        "whole" => Time::from_integer(1),
-        "half" => Time::new(1, 2),
-        "quarter" => Time::new(1, 4),
-        "eighth" => Time::new(1, 8),
-        "16th" => Time::new(1, 16),
-        "32nd" => Time::new(1, 32),
-        "64th" => Time::new(1, 64),
-        "128th" => Time::new(1, 128),
-        "256th" => Time::new(1, 256),
-        "512th" => Time::new(1, 512),
-        "1024th" => Time::new(1, 1024),
-        "2048th" => Time::new(1, 2048),
-        "4096th" => Time::new(1, 4096),
-        _ => {
+    let duration = match BASES.iter().find(|(name, _, _)| *name == base) {
+        Some((_, numerator, denominator)) => Time::new(*numerator, *denominator),
+        None => {
             return Err(invalid(
                 &format!("{path}/base"),
                 format!("unknown note value {base:?}"),

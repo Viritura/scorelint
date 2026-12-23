@@ -1,11 +1,16 @@
 use scorelint_core::config::{Config, Level};
-use scorelint_core::diagnostic::Finding;
+use scorelint_core::diagnostic::{Finding, MessageTemplate};
 use scorelint_core::model::{Fact, Score};
 
 use scorelint_core::{Rule, RuleResult};
 
 pub struct TromboneGlissRule;
 const ID: &str = "orchestral/trombone-glissando";
+
+const NO_SLIDE_PATH: MessageTemplate = MessageTemplate::new(
+    "noSlidePath",
+    "No ordinary single-partial slide path was found from MIDI {{start}} to {{end}}",
+);
 
 /// Approximate equal-tempered partials, with separate slide paths for each tubing.
 fn ordinary_slide_path(start: i16, end: i16, f_attachment: bool) -> bool {
@@ -30,6 +35,10 @@ impl Rule for TromboneGlissRule {
 
     fn required_facts(&self) -> &'static [Fact] {
         &[Fact::Instrument, Fact::SoundingPitch, Fact::Glissandi]
+    }
+
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[NO_SLIDE_PATH]
     }
 
     fn check(&self, score: &Score, config: &Config) -> RuleResult {
@@ -59,13 +68,14 @@ impl Rule for TromboneGlissRule {
                 if ordinary_slide_path(gliss.start_midi, gliss.end_midi, has_f) {
                     continue;
                 }
-                let mut finding = Finding::new(
+                let mut finding = Finding::from_template(
                     ID,
                     "playability",
-                    format!(
-                        "No ordinary single-partial slide path was found from MIDI {} to {}",
-                        gliss.start_midi, gliss.end_midi
-                    ),
+                    &NO_SLIDE_PATH,
+                    [
+                        ("start", gliss.start_midi.to_string()),
+                        ("end", gliss.end_midi.to_string()),
+                    ],
                     gliss.location.clone(),
                 );
                 finding.related_locations.push(gliss.target.clone());
