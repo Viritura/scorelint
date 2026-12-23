@@ -118,9 +118,9 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          cli=(artifacts/viritura-scorelint-[0-9]*.tgz)
+          cli=(./artifacts/viritura-scorelint-[0-9]*.tgz)
           test "${#cli[@]}" -eq 1
-          version="${cli[0]#artifacts/viritura-scorelint-}"
+          version="${cli[0]#./artifacts/viritura-scorelint-}"
           version="${version%.tgz}"
           platforms=(darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-arm64 win32-x64)
           for platform in "${platforms[@]}"; do
@@ -128,7 +128,7 @@ jobs:
           done
           test -f "artifacts/viritura-scorelint-wasm-$version.tgz"
           for platform in "${platforms[@]}"; do
-            npm publish "artifacts/viritura-scorelint-$platform-$version.tgz" --access public
+            npm publish "./artifacts/viritura-scorelint-$platform-$version.tgz" --access public
           done
           npm publish "${cli[0]}" --access public
-          npm publish "artifacts/viritura-scorelint-wasm-$version.tgz" --access public
+          npm publish "./artifacts/viritura-scorelint-wasm-$version.tgz" --access public
