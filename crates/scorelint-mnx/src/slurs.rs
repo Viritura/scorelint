@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use scorelint_core::model::{Fact, Part, Slur, SourceLocation};
+use scorelint_core::model::{Event, Fact, Part, Slur, SourceLocation};
 use serde_json::Value;
 
 use crate::sequence::Pending;
@@ -39,6 +39,27 @@ pub fn read(
     Ok(())
 }
 
+impl PendingSlur {
+    pub fn selector(&self) -> &str {
+        &self.location.selector
+    }
+
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// The notes of `target`, the event with this slur's target ID, that the
+    /// slur ends on.
+    pub fn end_notes(&self, target: &Event) -> Vec<SourceLocation> {
+        target
+            .notes
+            .iter()
+            .filter(|note| self.end_note.is_none() || note.id == self.end_note)
+            .map(|note| note.location.clone())
+            .collect()
+    }
+}
+
 pub fn resolve(part: &mut Part, pending: &mut Pending) {
     let events: BTreeMap<_, _> = part
         .measures
@@ -55,12 +76,7 @@ pub fn resolve(part: &mut Part, pending: &mut Pending) {
             );
             continue;
         };
-        let notes: Vec<_> = target
-            .notes
-            .iter()
-            .filter(|note| slur.end_note.is_none() || note.id == slur.end_note)
-            .map(|note| note.location.clone())
-            .collect();
+        let notes = slur.end_notes(target);
         if notes.is_empty() {
             pending.limit(
                 Fact::Slurs,

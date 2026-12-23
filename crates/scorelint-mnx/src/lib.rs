@@ -18,7 +18,8 @@ use scorelint_core::Time;
 use serde_json::Value;
 use thiserror::Error;
 
-use sequence::{Context, Pending, Transposition};
+pub(crate) use sequence::Pending;
+use sequence::{Context, Transposition};
 use value::{
     array, bounded_integer, fraction, invalid, object, optional_integer, optional_string, required,
     staff, string,
@@ -516,11 +517,29 @@ fn resolve(part: &mut Part, pending: &mut Pending, beams: Vec<PendingBeam>) -> R
     Ok(())
 }
 
-fn parse_part(
-    raw: &Value,
+/// What reading one measure needs to know about its part.
+struct PartContext {
+    path: String,
+    id: String,
+    location: SourceLocation,
+    transposition: Transposition,
+    changes_instrument: bool,
+    local_meter: bool,
+}
+
+fn changes_instrument(measure: &Value) -> bool {
+    measure.pointer("/_x/viritura/instrumentChanges").is_some()
+}
+
+fn local_meter(measure: &Value) -> bool {
+    measure.pointer("/_x/viritura/staffMeters").is_some()
+}
+
+fn part_context<'a>(
+    raw: &'a Value,
     index: usize,
     globals: &[GlobalMeasure],
-) -> Result<(Part, Vec<Limitation>)> {
+) -> Result<(PartContext, &'a [Value])> {
     let path = format!("/parts/{index}");
     object(raw, &path)?;
     let source_id = optional_string(raw, "id", &path)?;
@@ -539,12 +558,31 @@ fn parse_part(
         ));
     }
     let transposition = transposition(raw, &path)?;
-    let changes_instrument = raw_measures
-        .iter()
-        .any(|m| m.pointer("/_x/viritura/instrumentChanges").is_some());
-    let local_meter = raw_measures
-        .iter()
-        .any(|m| m.pointer("/_x/viritura/staffMeters").is_some());
+    Ok((
+        PartContext {
+            path,
+            id: part_id,
+            location: part_location,
+            transposition,
+            changes_instrument: raw_measures.iter().any(changes_instrument),
+            local_meter: raw_measures.iter().any(local_meter),
+        },
+        raw_measures,
+    ))
+}
+
+fn parse_part(
+    raw: &Value,
+    index: usize,
+    globals: &[GlobalMeasure],
+) -> Result<(Part, Vec<Limitation>)> {
+    let (context, raw_measures) = part_context(raw, index, globals)?;
+    let path = &context.path;
+    let part_id = &context.id;
+    let part_location = context.location.clone();
+    let changes_instrument = context.changes_instrument;
+    let local_meter = context.local_meter;
+    let transposition = context.transposition;
     let mut pending = Pending::default();
     if changes_instrument {
         for fact in [Fact::Instrument, Fact::WrittenPitch] {
@@ -564,11 +602,11 @@ fn parse_part(
     }
     let mut part = Part {
         id: part_id.clone(),
-        name: optional_string(raw, "name", &path)?.map(str::to_owned),
+        name: optional_string(raw, "name", path)?.map(str::to_owned),
         instrument: if changes_instrument {
             None
         } else {
-            instrument(raw, &path)?
+            instrument(raw, path)?
         },
         transposition: (!changes_instrument).then_some(scorelint_core::model::Transposition {
             diatonic: -transposition.diatonic,
@@ -583,208 +621,265 @@ fn parse_part(
     };
     let mut pending_beams = Vec::new();
     for (measure_index, (raw_measure, global)) in raw_measures.iter().zip(globals).enumerate() {
-        let measure_path = format!("{path}/measures/{measure_index}");
-        object(raw_measure, &measure_path)?;
-        if let Some(reason) = global.meter_reason {
-            pending.limit(
-                Fact::Meter,
-                reason,
-                location(
-                    &measure_path,
-                    &part_id,
-                    global,
-                    measure_index,
-                    1,
-                    Time::from_integer(0),
-                    None,
-                ),
-            );
-        }
-        let (key, mut written_adjustment) = written_key(global.key, transposition);
-        if changes_instrument {
-            written_adjustment = None;
-        }
-        if written_adjustment.is_none() && !changes_instrument {
-            pending.limit(
-                Fact::WrittenPitch,
-                "Written pitch depends on a key-signature flip, but the key is unspecified",
-                location(
-                    &measure_path,
-                    &part_id,
-                    global,
-                    measure_index,
-                    1,
-                    Time::from_integer(0),
-                    None,
-                ),
-            );
-        }
-        if raw_measure.get("measureRepeat").is_some() {
-            let at = location(
-                &format!("{measure_path}/measureRepeat"),
-                &part_id,
-                global,
-                measure_index,
-                1,
-                Time::from_integer(0),
-                None,
-            );
-            for fact in [
-                Fact::Rhythm,
-                Fact::SoundingPitch,
-                Fact::WrittenPitch,
-                Fact::Ties,
-                Fact::TieEndpoints,
-                Fact::Beams,
-                Fact::Glissandi,
-                Fact::Voices,
-            ] {
-                pending.limit(
-                    fact,
-                    "Measure repeats are not expanded for analysis",
-                    at.clone(),
-                );
-            }
-        }
-        let mut measure_location = SourceLocation::new(&measure_path);
-        measure_location.part_id = Some(part_id.clone());
-        measure_location.measure = Some(global.number.clone());
-        measure_location.measure_index = Some(measure_index);
-        let mut measure = Measure {
-            index: measure_index,
-            number: global.number.clone(),
-            location: Some(measure_location),
-            meter: if local_meter {
-                None
-            } else {
-                global.meter.clone()
-            },
-            written_key_fifths: if changes_instrument { None } else { key },
-            key_signatures: Vec::new(),
-            events: Vec::new(),
-            clefs: clefs(
-                raw_measure,
-                &measure_path,
-                &part_id,
-                global,
-                measure_index,
-                &mut pending,
-            )?,
-            beams: Vec::new(),
-        };
-        pending_beams.extend(beams(
-            raw_measure,
-            &measure_path,
-            &part_id,
-            global,
-            measure_index,
-        )?);
-        if let Some(sequences) = raw_measure.get("sequences") {
-            let mut staff_sequence_counts = BTreeMap::<u32, u32>::new();
-            for (sequence_index, raw_sequence) in
-                array(sequences, &format!("{measure_path}/sequences"))?
-                    .iter()
-                    .enumerate()
-            {
-                let seq_path = format!("{measure_path}/sequences/{sequence_index}");
-                let staff = staff(raw_sequence, &seq_path, 1)?;
-                let sequence_order = staff_sequence_counts.entry(staff).or_default();
-                *sequence_order += 1;
-                let default_voice = format!("sequence-{}", sequence_index + 1);
-                let voice =
-                    optional_string(raw_sequence, "voice", &seq_path)?.unwrap_or(&default_voice);
-                let ctx = Context {
-                    part: &part_id,
-                    measure: &global.number,
-                    measure_index,
-                    voice,
-                    staff,
-                    sequence_order: *sequence_order,
-                    transposition,
-                    written_adjustment,
-                };
-                let raw_content = required(raw_sequence, "content", &seq_path)?;
-                if raw_sequence.get("fullMeasure").is_some() {
-                    if !array(raw_content, &format!("{seq_path}/content"))?.is_empty() {
-                        return Err(invalid(
-                            &seq_path,
-                            "a full-measure rest must have empty content",
-                        ));
-                    }
-                    let mut loc = location(
-                        &seq_path,
-                        &part_id,
-                        global,
-                        measure_index,
-                        staff,
-                        Time::from_integer(0),
-                        None,
-                    );
-                    loc.voice = Some(voice.to_owned());
-                    measure.events.push(Event {
-                        id: None,
-                        location: loc,
-                        staff,
-                        voice: voice.to_owned(),
-                        start: Time::from_integer(0),
-                        duration: global
-                            .meter
-                            .as_ref()
-                            .map_or_else(|| Time::from_integer(0), Meter::length),
-                        kind: EventKind::Rest,
-                        grace: false,
-                        in_tuplet: false,
-                        full_measure_rest: true,
-                        rhythm_known: true,
-                        arpeggiated: false,
-                        voice_order: None,
-                        sequence_order: Some(ctx.sequence_order),
-                        visible: None,
-                        notes: Vec::new(),
-                    });
-                } else {
-                    sequence::content(
-                        raw_content,
-                        &format!("{seq_path}/content"),
-                        &ctx,
-                        Time::from_integer(0),
-                        Time::from_integer(1),
-                        false,
-                        false,
-                        0,
-                        &mut measure.events,
-                        &mut pending,
-                    )?;
-                }
-            }
-        }
-        if let Some(arpeggios) = raw_measure.get("arpeggios") {
-            for (index, arpeggio) in array(arpeggios, &format!("{measure_path}/arpeggios"))?
-                .iter()
-                .enumerate()
-            {
-                let at = format!("{measure_path}/arpeggios/{index}/position");
-                let position = required(
-                    arpeggio,
-                    "position",
-                    &format!("{measure_path}/arpeggios/{index}"),
-                )?;
-                let start = fraction(
-                    required(position, "fraction", &at)?,
-                    &format!("{at}/fraction"),
-                )?;
-                for event in &mut measure.events {
-                    if event.start == start {
-                        event.arpeggiated = true;
-                    }
-                }
-            }
-        }
+        let (measure, beams) =
+            parse_measure(raw_measure, measure_index, global, &context, &mut pending)?;
+        pending_beams.extend(beams);
         part.measures.push(measure);
     }
     resolve(&mut part, &mut pending, pending_beams)?;
     slurs::resolve(&mut part, &mut pending);
     Ok((part, pending.limitations))
+}
+
+fn parse_measure(
+    raw_measure: &Value,
+    measure_index: usize,
+    global: &GlobalMeasure,
+    context: &PartContext,
+    pending: &mut Pending,
+) -> Result<(Measure, Vec<PendingBeam>)> {
+    let path = &context.path;
+    let part_id = &context.id;
+    let changes_instrument = context.changes_instrument;
+    let local_meter = context.local_meter;
+    let transposition = context.transposition;
+    let measure_path = format!("{path}/measures/{measure_index}");
+    object(raw_measure, &measure_path)?;
+    if let Some(reason) = global.meter_reason {
+        pending.limit(
+            Fact::Meter,
+            reason,
+            location(
+                &measure_path,
+                part_id,
+                global,
+                measure_index,
+                1,
+                Time::from_integer(0),
+                None,
+            ),
+        );
+    }
+    let (key, mut written_adjustment) = written_key(global.key, transposition);
+    if changes_instrument {
+        written_adjustment = None;
+    }
+    if written_adjustment.is_none() && !changes_instrument {
+        pending.limit(
+            Fact::WrittenPitch,
+            "Written pitch depends on a key-signature flip, but the key is unspecified",
+            location(
+                &measure_path,
+                part_id,
+                global,
+                measure_index,
+                1,
+                Time::from_integer(0),
+                None,
+            ),
+        );
+    }
+    if raw_measure.get("measureRepeat").is_some() {
+        let at = location(
+            &format!("{measure_path}/measureRepeat"),
+            part_id,
+            global,
+            measure_index,
+            1,
+            Time::from_integer(0),
+            None,
+        );
+        for fact in [
+            Fact::Rhythm,
+            Fact::SoundingPitch,
+            Fact::WrittenPitch,
+            Fact::Ties,
+            Fact::TieEndpoints,
+            Fact::Beams,
+            Fact::Glissandi,
+            Fact::Voices,
+        ] {
+            pending.limit(
+                fact,
+                "Measure repeats are not expanded for analysis",
+                at.clone(),
+            );
+        }
+    }
+    let mut measure_location = SourceLocation::new(&measure_path);
+    measure_location.part_id = Some(part_id.clone());
+    measure_location.measure = Some(global.number.clone());
+    measure_location.measure_index = Some(measure_index);
+    let mut measure = Measure {
+        index: measure_index,
+        number: global.number.clone(),
+        location: Some(measure_location),
+        meter: if local_meter {
+            None
+        } else {
+            global.meter.clone()
+        },
+        written_key_fifths: if changes_instrument { None } else { key },
+        key_signatures: Vec::new(),
+        events: Vec::new(),
+        clefs: clefs(
+            raw_measure,
+            &measure_path,
+            part_id,
+            global,
+            measure_index,
+            pending,
+        )?,
+        beams: Vec::new(),
+    };
+    let measure_beams = beams(raw_measure, &measure_path, part_id, global, measure_index)?;
+    if let Some(sequences) = raw_measure.get("sequences") {
+        let mut staff_sequence_counts = BTreeMap::<u32, u32>::new();
+        for (sequence_index, raw_sequence) in
+            array(sequences, &format!("{measure_path}/sequences"))?
+                .iter()
+                .enumerate()
+        {
+            let seq_path = format!("{measure_path}/sequences/{sequence_index}");
+            let staff = staff(raw_sequence, &seq_path, 1)?;
+            let sequence_order = staff_sequence_counts.entry(staff).or_default();
+            *sequence_order += 1;
+            let default_voice = format!("sequence-{}", sequence_index + 1);
+            let voice =
+                optional_string(raw_sequence, "voice", &seq_path)?.unwrap_or(&default_voice);
+            let ctx = Context {
+                part: part_id,
+                measure: &global.number,
+                measure_index,
+                voice,
+                staff,
+                sequence_order: *sequence_order,
+                transposition,
+                written_adjustment,
+            };
+            let raw_content = required(raw_sequence, "content", &seq_path)?;
+            if raw_sequence.get("fullMeasure").is_some() {
+                if !array(raw_content, &format!("{seq_path}/content"))?.is_empty() {
+                    return Err(invalid(
+                        &seq_path,
+                        "a full-measure rest must have empty content",
+                    ));
+                }
+                let mut loc = location(
+                    &seq_path,
+                    part_id,
+                    global,
+                    measure_index,
+                    staff,
+                    Time::from_integer(0),
+                    None,
+                );
+                loc.voice = Some(voice.to_owned());
+                measure.events.push(Event {
+                    id: None,
+                    location: loc,
+                    staff,
+                    voice: voice.to_owned(),
+                    start: Time::from_integer(0),
+                    duration: global
+                        .meter
+                        .as_ref()
+                        .map_or_else(|| Time::from_integer(0), Meter::length),
+                    kind: EventKind::Rest,
+                    grace: false,
+                    in_tuplet: false,
+                    full_measure_rest: true,
+                    rhythm_known: true,
+                    arpeggiated: false,
+                    voice_order: None,
+                    sequence_order: Some(ctx.sequence_order),
+                    visible: None,
+                    notes: Vec::new(),
+                });
+            } else {
+                sequence::content(
+                    raw_content,
+                    &format!("{seq_path}/content"),
+                    &ctx,
+                    Time::from_integer(0),
+                    Time::from_integer(1),
+                    false,
+                    false,
+                    0,
+                    &mut measure.events,
+                    pending,
+                )?;
+            }
+        }
+    }
+    if let Some(arpeggios) = raw_measure.get("arpeggios") {
+        for (index, arpeggio) in array(arpeggios, &format!("{measure_path}/arpeggios"))?
+            .iter()
+            .enumerate()
+        {
+            let at = format!("{measure_path}/arpeggios/{index}/position");
+            let position = required(
+                arpeggio,
+                "position",
+                &format!("{measure_path}/arpeggios/{index}"),
+            )?;
+            let start = fraction(
+                required(position, "fraction", &at)?,
+                &format!("{at}/fraction"),
+            )?;
+            for event in &mut measure.events {
+                if event.start == start {
+                    event.arpeggiated = true;
+                }
+            }
+        }
+    }
+    Ok((measure, measure_beams))
+}
+
+/// Re-reads single measures of a document `parse` accepts, so an edit to one
+/// measure can be checked without reading the whole document again.
+pub(crate) struct MeasureReader {
+    globals: Vec<GlobalMeasure>,
+    parts: Vec<PartContext>,
+}
+
+impl MeasureReader {
+    pub(crate) fn new(root: &Value) -> Result<Self> {
+        let globals = globals(root)?;
+        let parts = array(required(root, "parts", "")?, "/parts")?
+            .iter()
+            .enumerate()
+            .map(|(index, raw)| part_context(raw, index, &globals).map(|(context, _)| context))
+            .collect::<Result<_>>()?;
+        Ok(Self { globals, parts })
+    }
+
+    /// Read `raw` in place of `old`, measure `measure` of part `part`, with
+    /// what it adds to the part's pending ties, slurs, and limitations. Beams
+    /// are not resolved, and IDs are not compared with the rest of the part.
+    /// `None` when the replacement would change how the rest of the part
+    /// reads, or the measure does not exist.
+    pub(crate) fn measure(
+        &self,
+        part: usize,
+        measure: usize,
+        old: &Value,
+        raw: &Value,
+    ) -> Option<Result<(Measure, Pending)>> {
+        if changes_instrument(raw) != changes_instrument(old)
+            || local_meter(raw) != local_meter(old)
+        {
+            return None;
+        }
+        let context = self.parts.get(part)?;
+        let global = self.globals.get(measure)?;
+        let mut pending = Pending::default();
+        Some(
+            parse_measure(raw, measure, global, context, &mut pending)
+                .map(|(measure, _)| (measure, pending)),
+        )
+    }
 }
 
 /// IDs of parts that some layout draws on a staff with another part. Layouts

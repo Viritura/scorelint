@@ -7,15 +7,17 @@
 //! ties leave from its last piece. Beams with hooks are left alone, as is any
 //! split that would leave a secondary beam on one note.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use scorelint_core::model::{single_note_value, EventKind, Score, SourceLocation, Time};
 use serde_json::{json, Map, Value};
 
-use super::{find_event, same_element, Json};
-use crate::parse;
+use super::{find_event, same_element, Json, Reread, Scope};
 
 type Outcome = std::result::Result<(), String>;
+
+/// How a skipped split whose result would not read back begins its reason.
+pub(crate) const INVALID: &str = "the split score would not be valid";
 
 const EVENT_KEYS: [&str; 7] = [
     "type",
@@ -55,13 +57,42 @@ fn indices(selector: &str, shape: &[&str]) -> Option<Vec<usize>> {
     Some(found)
 }
 
-/// Every string value in the document with the key it sits under.
-fn strings<'a>(value: &'a Value, key: &'a str, found: &mut Vec<(&'a str, &'a str)>) {
-    match value {
-        Value::String(text) => found.push((key, text)),
-        Value::Array(items) => items.iter().for_each(|item| strings(item, key, found)),
-        Value::Object(map) => map.iter().for_each(|(key, item)| strings(item, key, found)),
-        _ => {}
+/// How the string values in a document use one string.
+#[derive(Default)]
+struct Uses {
+    /// String values equal to it.
+    all: usize,
+    /// Whether one sits under a key other than `id` or `target`.
+    other: bool,
+    /// Whether one sits under `id`.
+    id: bool,
+}
+
+/// Every string value in a document, by the keys it sits under.
+pub(crate) struct References<'a>(HashMap<&'a str, Uses>);
+
+impl<'a> References<'a> {
+    pub(crate) fn new(root: &'a Value) -> Self {
+        fn visit<'a>(value: &'a Value, key: &'a str, found: &mut HashMap<&'a str, Uses>) {
+            match value {
+                Value::String(text) => {
+                    let uses = found.entry(text).or_default();
+                    uses.all += 1;
+                    uses.other |= key != "id" && key != "target";
+                    uses.id |= key == "id";
+                }
+                Value::Array(items) => items.iter().for_each(|item| visit(item, key, found)),
+                Value::Object(map) => map.iter().for_each(|(key, item)| visit(item, key, found)),
+                _ => {}
+            }
+        }
+        let mut found = HashMap::new();
+        visit(root, "", &mut found);
+        Self(found)
+    }
+
+    fn uses(&self, text: &str) -> Option<&Uses> {
+        self.0.get(text)
     }
 }
 
@@ -75,9 +106,13 @@ fn note_value_json(duration: Time) -> Option<Value> {
     })
 }
 
-/// Re-check one event and replace it with its pieces.
-pub(super) fn split_event(
+/// Re-check one event and replace it with its pieces. `references` covers the
+/// whole document, even when `scope` is part of it.
+pub(crate) fn split_event(
     score: &Score,
+    scope: &Scope<'_>,
+    references: &References<'_>,
+    reread: &dyn Reread,
     text: &mut String,
     location: &SourceLocation,
     durations: &[Time],
@@ -122,18 +157,19 @@ pub(super) fn split_event(
         .collect::<Option<Vec<_>>>()
         .ok_or("a piece cannot be written as a single note value")?;
 
-    let root: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
-    let raw = root
-        .pointer(selector)
+    let local = scope
+        .local(selector)
+        .ok_or_else(|| format!("{selector} could not be located in the source"))?;
+    let raw = scope
+        .root
+        .pointer(local)
         .and_then(Value::as_object)
         .ok_or_else(|| format!("{selector} could not be located in the source"))?;
     if let Some(key) = raw.keys().find(|key| !EVENT_KEYS.contains(&key.as_str())) {
         return Err(format!("events with {key:?} are not split"));
     }
-    let mut references = Vec::new();
-    strings(&root, "", &mut references);
     if let Some(id) = raw.get("id").and_then(Value::as_str) {
-        if references.iter().filter(|(_, text)| *text == id).count() > 1 {
+        if references.uses(id).is_some_and(|uses| uses.all > 1) {
             return Err(format!(
                 "event {id:?} is referred to elsewhere, such as by a beam"
             ));
@@ -153,10 +189,7 @@ pub(super) fn split_event(
             return Err(format!("notes with {key:?} are not split"));
         }
         if let Some(id) = note.get("id").and_then(Value::as_str) {
-            if references
-                .iter()
-                .any(|(key, text)| *text == id && *key != "id" && *key != "target")
-            {
+            if references.uses(id).is_some_and(|uses| uses.other) {
                 return Err(format!("note {id:?} is referred to by more than a tie"));
             }
         }
@@ -164,11 +197,7 @@ pub(super) fn split_event(
 
     // New IDs derive from the note's ID or source position, so proposals made
     // separately from one revision never create the same ID.
-    let used: BTreeSet<&str> = references
-        .iter()
-        .filter(|(key, _)| *key == "id")
-        .map(|(_, text)| *text)
-        .collect();
+    let used = |id: &str| references.uses(id).is_some_and(|uses| uses.id);
     let mut created: Vec<String> = Vec::new();
     let mut ids: Vec<Vec<Option<String>>> = Vec::new();
     for (n, note) in notes.iter().enumerate() {
@@ -180,7 +209,7 @@ pub(super) fn split_event(
         let mut piece_ids = vec![own.map(str::to_owned)];
         for j in 1..durations.len() {
             let mut id = format!("{base}-{}", j + 1);
-            while used.contains(id.as_str()) || created.contains(&id) {
+            while used(&id) || created.contains(&id) {
                 id.push('x');
             }
             created.push(id.clone());
@@ -231,7 +260,7 @@ pub(super) fn split_event(
 
     let json = Json(text.as_bytes());
     let start = json
-        .pointer(selector)
+        .pointer(local)
         .ok_or_else(|| format!("{selector} could not be located in the source"))?;
     let end = json
         .end(start)
@@ -244,15 +273,19 @@ pub(super) fn split_event(
     let mut rewritten = text.clone();
     rewritten.replace_range(start..end, &replacement);
 
-    let check = parse(&rewritten)
-        .map_err(|error| format!("the split score would not be valid: {error}"))?;
+    let check = reread
+        .measure(&rewritten, part, measure)
+        .map_err(|error| format!("{INVALID}: {error}"))?;
     let prefix = format!("/parts/{part}/measures/{measure}/sequences/{sequence}/content");
     let mut position = event.start;
     for (j, duration) in durations.iter().enumerate() {
-        let piece = check
-            .parts
-            .get(part)
-            .and_then(|part| find_event(part, &format!("{prefix}/{}", item + j)));
+        let at = format!("{prefix}/{}", item + j);
+        let piece = check.as_ref().and_then(|measure| {
+            measure
+                .events
+                .iter()
+                .find(|event| event.location.selector == at)
+        });
         if piece.is_none_or(|piece| {
             piece.start != position || piece.duration != *duration || piece.kind != event.kind
         }) {
@@ -321,8 +354,10 @@ fn split_beam_value(
 /// Re-check one beam and replace it with its groups. The first group keeps
 /// the beam's place and the others are appended to the measure's beams, so
 /// other beams keep their indices. A beam left with no group is removed.
-pub(super) fn split_beam(
+pub(crate) fn split_beam(
     score: &Score,
+    scope: &Scope<'_>,
+    reread: &dyn Reread,
     text: &mut String,
     location: &SourceLocation,
     at: &[Time],
@@ -352,9 +387,15 @@ pub(super) fn split_beam(
             Some((id, at.iter().filter(|point| event.start >= **point).count()))
         })
         .collect();
-    let root: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
-    let raw = root
-        .pointer(selector)
+    let local = |pointer: &str| {
+        scope
+            .local(pointer)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{selector} could not be located in the source"))
+    };
+    let raw = scope
+        .root
+        .pointer(&local(selector)?)
         .ok_or_else(|| format!("{selector} could not be located in the source"))?;
     let crossed = raw
         .get("events")
@@ -377,13 +418,13 @@ pub(super) fn split_beam(
 
     let json = Json(text.as_bytes());
     let array = json
-        .pointer(&format!("/parts/{part}/measures/{measure}/beams"))
+        .pointer(&local(&format!("/parts/{part}/measures/{measure}/beams"))?)
         .ok_or("the measure's beams could not be located in the source")?;
     let (items, _) = json
         .items(array)
         .ok_or("the measure's beams could not be read")?;
     let start = json
-        .pointer(selector)
+        .pointer(&local(selector)?)
         .ok_or_else(|| format!("{selector} could not be located in the source"))?;
     let position = items
         .iter()
@@ -416,7 +457,9 @@ pub(super) fn split_beam(
     for (start, end, value) in splices {
         rewritten.replace_range(start..end, &value);
     }
-    parse(&rewritten).map_err(|error| format!("the split score would not be valid: {error}"))?;
+    reread
+        .measure(&rewritten, part, measure)
+        .map_err(|error| format!("{INVALID}: {error}"))?;
     *text = rewritten;
     Ok(())
 }

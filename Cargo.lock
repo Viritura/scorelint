@@ -351,7 +351,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "scorelint-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "scorelint-core",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "scorelint-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "num-rational",
  "serde",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "scorelint-dorico"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "num-rational",
  "num-traits",
@@ -391,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "scorelint-example-plugin"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "scorelint-core",
  "serde",
@@ -400,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "scorelint-mnx"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "num-rational",
  "num-traits",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "scorelint-musescore"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "num-rational",
  "num-traits",
@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "scorelint-musicxml"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "num-rational",
  "num-traits",
@@ -438,7 +438,7 @@ dependencies = [
 
 [[package]]
 name = "scorelint-rules"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "scorelint-core",
  "serde",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "scorelint-wasm"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "scorelint-core",
  "scorelint-mnx",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "scorelint-zip"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "miniz_oxide",
  "thiserror",

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use scorelint_core::diagnostic::SemanticEdit;
 use scorelint_core::fix::{Change, ChangeStatus, Rewrite};
-use scorelint_core::model::{Event, Fact, Note, Part, Score, SourceLocation};
+use scorelint_core::model::{Event, Fact, Measure, Note, Part, Score, SourceLocation};
 use scorelint_core::pitch::Pitch;
 use serde_json::Value;
 
@@ -20,8 +20,45 @@ use crate::{parse, Result};
 
 mod split;
 
-pub(crate) use split::pointer_key;
-use split::{split_beam, split_event};
+pub(crate) use split::{pointer_key, References, INVALID};
+pub(crate) use split::{split_beam, split_event};
+
+/// The text an edit rewrites: the whole document, or one value in it.
+pub(crate) struct Scope<'a> {
+    /// JSON pointer of the text within the document, empty for the whole
+    /// document.
+    pub base: &'a str,
+    /// The text's value before the edit.
+    pub root: &'a Value,
+}
+
+impl Scope<'_> {
+    /// `pointer`, a document selector, relative to this scope's text.
+    pub(crate) fn local<'p>(&self, pointer: &'p str) -> Option<&'p str> {
+        let rest = pointer.strip_prefix(self.base)?;
+        (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+    }
+}
+
+/// Reads rewritten scope text back for the checks an edit makes on its
+/// result.
+pub(crate) trait Reread {
+    /// Measure `measure` of part `part` as read from `text`, or an error if
+    /// the rewritten score would not be valid.
+    fn measure(&self, text: &str, part: usize, measure: usize) -> Result<Option<Measure>>;
+}
+
+struct WholeDocument;
+
+impl Reread for WholeDocument {
+    fn measure(&self, text: &str, part: usize, measure: usize) -> Result<Option<Measure>> {
+        Ok(parse(text)?
+            .parts
+            .into_iter()
+            .nth(part)
+            .and_then(|part| part.measures.into_iter().nth(measure)))
+    }
+}
 
 /// Apply the edits this writer supports to `input`. Unsupported edits and
 /// targets that are no longer safe to change are reported as skipped. An error
@@ -66,7 +103,12 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
                     written: *written,
                     sounding_midi: *sounding_midi,
                 };
-                let status = match respell(&score, &root, &mut text, location, target, &respelled) {
+                let scope = Scope {
+                    base: "",
+                    root: &root,
+                };
+                let status = match respell(&score, &scope, &mut text, location, target, &respelled)
+                {
                     Ok(()) => {
                         respelled.insert(location.selector.clone(), target);
                         ChangeStatus::Applied
@@ -84,14 +126,19 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
                 target,
                 end_note,
             } => {
-                let status =
-                    match move_slur_end(&score, &mut text, location, target, end_note, &moved) {
-                        Ok(()) => {
-                            moved.insert(location.selector.clone(), end_note.selector.clone());
-                            ChangeStatus::Applied
-                        }
-                        Err(reason) => ChangeStatus::Skipped { reason },
-                    };
+                let scope = Scope {
+                    base: "",
+                    root: &root,
+                };
+                let status = match move_slur_end(
+                    &score, &scope, &mut text, location, target, end_note, &moved,
+                ) {
+                    Ok(()) => {
+                        moved.insert(location.selector.clone(), end_note.selector.clone());
+                        ChangeStatus::Applied
+                    }
+                    Err(reason) => ChangeStatus::Skipped { reason },
+                };
                 changes.push(Change {
                     edit: index,
                     location: location.clone(),
@@ -104,14 +151,37 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
     // of the document back, which keeps every earlier selector valid.
     splits.sort_by_key(|split| std::cmp::Reverse(pointer_key(&split.1.selector)));
     let mut split_targets = BTreeSet::new();
+    // The source as it reads before the next split; skipped splits leave it
+    // unchanged.
+    let mut current: Option<std::result::Result<Value, String>> = None;
     for (index, location) in splits {
         let result = if split_targets.insert(location.selector.clone()) {
-            match &edits[index] {
-                SemanticEdit::SplitEvent { durations, .. } => {
-                    split_event(&score, &mut text, location, durations)
+            let read = current.get_or_insert_with(|| {
+                serde_json::from_str::<Value>(&text).map_err(|error| error.to_string())
+            });
+            match read {
+                Ok(current) => {
+                    let scope = Scope {
+                        base: "",
+                        root: current,
+                    };
+                    match &edits[index] {
+                        SemanticEdit::SplitEvent { durations, .. } => split_event(
+                            &score,
+                            &scope,
+                            &References::new(current),
+                            &WholeDocument,
+                            &mut text,
+                            location,
+                            durations,
+                        ),
+                        SemanticEdit::SplitBeam { at, .. } => {
+                            split_beam(&score, &scope, &WholeDocument, &mut text, location, at)
+                        }
+                        _ => unreachable!("only splits are deferred"),
+                    }
                 }
-                SemanticEdit::SplitBeam { at, .. } => split_beam(&score, &mut text, location, at),
-                _ => unreachable!("only splits are deferred"),
+                Err(error) => Err(error.clone()),
             }
         } else {
             Err(format!(
@@ -119,6 +189,9 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
                 location.selector
             ))
         };
+        if result.is_ok() {
+            current = None;
+        }
         changes.push(Change {
             edit: index,
             location: location.clone(),
@@ -139,17 +212,18 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
 /// Part index, measure index, and staff of a filled measure.
 type Target = (usize, usize, u32);
 
+fn index(text: &str) -> Option<usize> {
+    (!text.is_empty()
+        && text.bytes().all(|b| b.is_ascii_digit())
+        && (text == "0" || !text.starts_with('0')))
+    .then(|| text.parse().ok())
+    .flatten()
+}
+
 fn measure_selector(selector: &str) -> Option<(usize, usize)> {
     let rest = selector.strip_prefix("/parts/")?;
     let (part, rest) = rest.split_once('/')?;
     let measure = rest.strip_prefix("measures/")?;
-    let index = |text: &str| {
-        (!text.is_empty()
-            && text.bytes().all(|b| b.is_ascii_digit())
-            && (text == "0" || !text.starts_with('0')))
-        .then(|| text.parse().ok())
-        .flatten()
-    };
     Some((index(part)?, index(measure)?))
 }
 
@@ -233,30 +307,41 @@ fn fill(
 
 /// A respelling that was applied, keyed by note selector.
 #[derive(Clone, Copy)]
-struct Respelling {
-    written: Pitch,
-    sounding_midi: i16,
+pub(crate) struct Respelling {
+    pub written: Pitch,
+    pub sounding_midi: i16,
+}
+
+/// Part and measure indices of the part measure that `selector` lies within.
+pub(crate) fn measure_of(selector: &str) -> Option<(usize, usize)> {
+    let mut tokens = selector.strip_prefix("/parts/")?.split('/');
+    let part = index(tokens.next()?)?;
+    (tokens.next()? == "measures").then_some(())?;
+    Some((part, index(tokens.next()?)?))
+}
+
+/// The events of the measure that `selector` lies within. Every event and
+/// note is read from inside its own measure, so its selector names it.
+fn measure_events<'a>(part: &'a Part, selector: &str) -> &'a [Event] {
+    measure_of(selector)
+        .and_then(|(_, measure)| part.measures.get(measure))
+        .map_or(&[], |measure| &measure.events)
 }
 
 fn find_note<'a>(score: &'a Score, selector: &str) -> Option<(&'a Part, &'a Event, &'a Note)> {
-    score.parts.iter().find_map(|part| {
-        part.measures
+    let part = score.parts.get(measure_of(selector)?.0)?;
+    measure_events(part, selector).iter().find_map(|event| {
+        let note = event
+            .notes
             .iter()
-            .flat_map(|measure| &measure.events)
-            .find_map(|event| {
-                let note = event
-                    .notes
-                    .iter()
-                    .find(|note| note.location.selector == selector)?;
-                Some((part, event, note))
-            })
+            .find(|note| note.location.selector == selector)?;
+        Some((part, event, note))
     })
 }
 
 fn find_event<'a>(part: &'a Part, selector: &str) -> Option<&'a Event> {
-    part.measures
+    measure_events(part, selector)
         .iter()
-        .flat_map(|measure| &measure.events)
         .find(|event| event.location.selector == selector)
 }
 
@@ -286,9 +371,9 @@ fn raw_pitch(root: &Value, selector: &str) -> Option<Pitch> {
 /// MNX stores sounding pitch and derives the written spelling, so the stored
 /// spelling moves by the same number of staff steps as the written one, which
 /// keeps any transposition and `written.diatonicDelta` in force.
-fn respell(
+pub(crate) fn respell(
     score: &Score,
-    root: &Value,
+    scope: &Scope<'_>,
     text: &mut String,
     location: &SourceLocation,
     target: Respelling,
@@ -324,7 +409,10 @@ fn respell(
     if note.tied {
         return Err("tied notes are not respelled apart from their tie partners".to_owned());
     }
-    let stored = raw_pitch(root, selector)
+    let local = scope
+        .local(selector)
+        .ok_or_else(|| format!("{selector} could not be located in the source"))?;
+    let stored = raw_pitch(scope.root, local)
         .ok_or_else(|| format!("{selector} has no readable pitch"))?
         .respell(wanted.diatonic_number() - current.diatonic_number());
     if !(-3..=3).contains(&stored.alter) {
@@ -333,7 +421,10 @@ fn respell(
             stored.alter
         ));
     }
-    let has_alter = root.pointer(&format!("{selector}/pitch/alter")).is_some();
+    let has_alter = scope
+        .root
+        .pointer(&format!("{local}/pitch/alter"))
+        .is_some();
     let mut members = vec![
         ("step", format!("\"{:?}\"", stored.step)),
         ("octave", stored.octave.to_string()),
@@ -341,15 +432,16 @@ fn respell(
     if stored.alter != 0 || has_alter {
         members.push(("alter", stored.alter.to_string()));
     }
-    set_members(text, &format!("{selector}/pitch"), &members)
+    set_members(text, &format!("{local}/pitch"), &members)
         .ok_or_else(|| format!("{selector} could not be located in the source"))
 }
 
 /// Re-check one slur and point it at the proposed note, or explain why it was
 /// skipped. The slur must still end on a single note whose chain of ordinary
 /// ties leads to the new end.
-fn move_slur_end(
+pub(crate) fn move_slur_end(
     score: &Score,
+    scope: &Scope<'_>,
     text: &mut String,
     location: &SourceLocation,
     target: &SourceLocation,
@@ -400,9 +492,12 @@ fn move_slur_end(
         ));
     }
     let quote = |id: &str| serde_json::to_string(id).expect("strings serialize");
+    let local = scope
+        .local(selector)
+        .ok_or_else(|| format!("{selector} could not be located in the source"))?;
     set_members(
         text,
-        selector,
+        local,
         &[("target", quote(event_id)), ("endNote", quote(note_id))],
     )
     .ok_or_else(|| format!("{selector} could not be located in the source"))
@@ -548,6 +643,22 @@ fn insert_rest(text: &mut String, part: usize, measure: usize, staff: u32) -> Op
     };
     text.insert_str(at, &insertion);
     Some(())
+}
+
+/// The byte span of each part measure in `text`, by part, or `None` if the
+/// document's parts or measures cannot be located.
+pub(crate) fn measure_spans(text: &str) -> Option<Vec<Vec<(usize, usize)>>> {
+    let json = Json(text.as_bytes());
+    let parts = json.find(&[Step::Key("parts")])?;
+    let (parts, _) = json.items(parts)?;
+    parts
+        .iter()
+        .map(|part| {
+            let measures = json.find_from(part.value.0, &[Step::Key("measures")])?;
+            let (measures, _) = json.items(measures)?;
+            Some(measures.iter().map(|measure| measure.value).collect())
+        })
+        .collect()
 }
 
 enum Step<'a> {
