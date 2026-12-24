@@ -1,6 +1,6 @@
 //! Apply semantic edits to uncompressed partwise MusicXML text.
 //!
-//! `fillMeasureRests` and `respell` are supported. Each target is re-checked
+//! `fillMeasureRests`, `regroupRests`, and `respell` are supported. Each target is re-checked
 //! against the current source before it is changed, and every change is a
 //! splice at the byte range of an element, so unrelated content and
 //! formatting are kept byte for byte. Slurs are not read from MusicXML, so
@@ -11,8 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use roxmltree::{Document, Node, ParsingOptions};
 use scorelint_core::diagnostic::SemanticEdit;
 use scorelint_core::fix::{Change, ChangeStatus, Rewrite};
-use scorelint_core::model::{Fact, Measure, Note, Part, Score, SourceLocation};
+use scorelint_core::model::{
+    single_note_value, Event, Fact, Measure, Note, Part, Score, SourceLocation,
+};
 use scorelint_core::pitch::{key_alter, Pitch};
+use scorelint_core::rest_grouping::RegroupRests;
 use scorelint_core::Time;
 
 use crate::xml::{child, children, decimal, duration};
@@ -58,6 +61,15 @@ struct Edits {
     /// Part, measure, staff, and staff position of each respelled note,
     /// before and after, since a changed accidental carries through the bar.
     lines: BTreeSet<(usize, usize, Option<u32>, i16)>,
+    regrouped: Vec<Regrouped>,
+}
+
+struct Regrouped {
+    part: usize,
+    measure: usize,
+    last_note: usize,
+    edit: RegroupRests,
+    original: Event,
 }
 
 impl Edits {
@@ -104,6 +116,16 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
             SemanticEdit::FillMeasureRests { staff, measures } => {
                 for location in measures {
                     record(location, writer.fill(&mut state, *staff, location));
+                }
+            }
+            SemanticEdit::RegroupRests(edit) => {
+                if let Some(first) = edit.rests.first() {
+                    record(first, writer.regroup(&mut state, edit, first));
+                } else {
+                    record(
+                        &SourceLocation::new(""),
+                        Err("no rests were selected".to_owned()),
+                    );
                 }
             }
             SemanticEdit::Respell {
@@ -170,8 +192,48 @@ fn verify(text: &str, state: &Edits) -> Result<()> {
             )));
         }
     }
+    for Regrouped {
+        part,
+        measure,
+        edit,
+        original,
+        ..
+    } in &state.regrouped
+    {
+        let events = &score.parts[*part].measures[*measure].events;
+        let mut start = original.start;
+        for &duration in &edit.durations {
+            if !events
+                .iter()
+                .any(|piece| edit.matches_piece(piece, original, start, duration))
+            {
+                return Err(failure(
+                    "the rewritten measure does not contain the expected rests",
+                ));
+            }
+            start += duration;
+        }
+    }
     for (selector, (written, sounding_midi)) in &state.respelled {
-        let note = find_note(&score, selector);
+        let note = note_selector(selector).and_then(|(part, measure, note)| {
+            let shift: usize = state
+                .regrouped
+                .iter()
+                .filter(|group| {
+                    group.part == part && group.measure == measure && group.last_note < note
+                })
+                .map(|group| group.edit.rests.len() - group.edit.durations.len())
+                .sum();
+            find_note(
+                &score,
+                &format!(
+                    "/score-partwise/part[{}]/measure[{}]/note[{}]",
+                    part + 1,
+                    measure + 1,
+                    note + 1 - shift
+                ),
+            )
+        });
         if note.is_none_or(|note| {
             note.written != Some(*written) || note.sounding_midi != Some(*sounding_midi)
         }) {
@@ -431,6 +493,156 @@ impl<'a, 'input> Writer<'a, 'input> {
         children(self.root, "part")
             .nth(part)
             .and_then(|part| children(part, "measure").nth(measure))
+    }
+
+    fn regroup(
+        &self,
+        state: &mut Edits,
+        edit: &RegroupRests,
+        first: &SourceLocation,
+    ) -> std::result::Result<(), String> {
+        let (part, measure, note) =
+            note_selector(&first.selector).ok_or("the rest is not a MusicXML note")?;
+        let model = self
+            .score
+            .parts
+            .get(part)
+            .ok_or("the part could not be located")?;
+        let original = edit.validate(
+            model
+                .measures
+                .get(measure)
+                .ok_or("the measure could not be located")?,
+        )?;
+        let node = self
+            .measure_node(part, measure)
+            .ok_or("the measure could not be located")?;
+        let first = children(node, "note")
+            .nth(note)
+            .ok_or("the rest could not be located")?;
+        let mut current = first;
+        for (index, at) in edit.rests.iter().enumerate() {
+            if note_selector(&at.selector) != Some((part, measure, note + index))
+                || !current.has_tag_name("note")
+            {
+                return Err("regrouped rests must be adjacent MusicXML notes".to_owned());
+            }
+            if !self.plain_rest(current) {
+                return Err(
+                    "MusicXML rests with markings or extra properties are not regrouped".to_owned(),
+                );
+            }
+            if index + 1 < edit.rests.len() {
+                let next = current
+                    .next_sibling_element()
+                    .ok_or("a rest is no longer adjacent")?;
+                if !self.input[current.range().end..next.range().start]
+                    .trim()
+                    .is_empty()
+                {
+                    return Err("the rests have intervening MusicXML content".to_owned());
+                }
+                current = next;
+            }
+        }
+        if current
+            .next_sibling_element()
+            .is_some_and(|next| next.has_tag_name("note") && child(next, "chord").is_some())
+        {
+            return Err("a chord member follows the rests".to_owned());
+        }
+        let start = first.range().start;
+        let end = current.range().end;
+        if state
+            .splices
+            .iter()
+            .any(|splice| splice.start < end && splice.end > start)
+        {
+            return Err("the rests overlap an earlier edit".to_owned());
+        }
+        // Adjacent notes use the same divisions. Recover the exact scale
+        // from the original rest without scanning earlier measures.
+        let written_duration = child(first, "duration")
+            .ok_or("the rest has no MusicXML duration")
+            .and_then(|duration| {
+                decimal(duration).map_err(|_| "the rest has an invalid MusicXML duration")
+            })?;
+        let scale = written_duration / original.duration;
+        let layout = Layout::of(self.input, node);
+        let render = |&value: &Time| {
+            let duration = whole(value * scale)
+                .ok_or("a regrouped rest is not a whole number of divisions")?;
+            let mut fields = vec![
+                if edit.whole_measure {
+                    r#"<rest measure="yes"/>"#
+                } else {
+                    "<rest/>"
+                }
+                .to_owned(),
+                format!("<duration>{duration}</duration>"),
+            ];
+            let saved = |name| child(first, name).map(|child| self.input[child.range()].to_owned());
+            fields.extend(saved("voice"));
+            if !edit.whole_measure {
+                let (base, dots) =
+                    single_note_value(value).ok_or("the rest has no written value")?;
+                let name = crate::part::note_type(base)
+                    .ok_or("the rest has no supported MusicXML type")?;
+                fields.push(format!("<type>{name}</type>"));
+                fields.extend((0..dots).map(|_| "<dot/>".to_owned()));
+            }
+            fields.extend(saved("staff"));
+            Ok(layout.element("note", &fields))
+        };
+        let pieces = edit
+            .durations
+            .iter()
+            .map(render)
+            .collect::<std::result::Result<Vec<_>, &str>>()?;
+        state.push(
+            start,
+            end,
+            format!("{}{}", pieces[0], layout.lines(&pieces[1..])),
+        );
+        state.regrouped.push(Regrouped {
+            part,
+            measure,
+            last_note: note + edit.rests.len() - 1,
+            edit: edit.clone(),
+            original: original.clone(),
+        });
+        Ok(())
+    }
+
+    fn plain_rest(&self, note: Node<'a, 'input>) -> bool {
+        let plain_tag = |node: Node<'_, '_>, name: &str| {
+            self.input[node.range()]
+                .strip_prefix('<')
+                .and_then(|tag| tag.strip_prefix(name))
+                .and_then(|tag| tag.split_once('>'))
+                .is_some_and(|(tag, _)| matches!(tag.trim(), "" | "/"))
+        };
+        if !plain_tag(note, "note") {
+            return false;
+        }
+        let mut seen = BTreeSet::new();
+        note.children().all(|node| {
+            if !node.is_element() {
+                return node.is_text() && node.text().is_some_and(|text| text.trim().is_empty());
+            }
+            let name = node.tag_name().name();
+            if !plain_tag(node, name) || !node.children().all(|child| child.is_text()) {
+                return false;
+            }
+            match name {
+                "dot" => node.text().is_none_or(|text| text.trim().is_empty()),
+                "rest" => {
+                    node.text().is_none_or(|text| text.trim().is_empty()) && seen.insert(name)
+                }
+                "duration" | "voice" | "type" | "staff" => seen.insert(name),
+                _ => false,
+            }
+        })
     }
 
     /// Re-check one measure and insert its rest, or explain why it was skipped.

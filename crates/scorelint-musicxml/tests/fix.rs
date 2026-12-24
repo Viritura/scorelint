@@ -3,7 +3,7 @@ use scorelint_core::fix::{ChangeStatus, Rewrite};
 use scorelint_core::pitch::{Pitch, Step};
 use scorelint_core::{analyze_with_rules, Config, Level, SourceLocation};
 use scorelint_musicxml::fix::apply;
-use scorelint_rules::BlankMeasureRule;
+use scorelint_rules::{BlankMeasureRule, RestGroupingRule};
 
 fn skipped(rewrite: &Rewrite) -> Vec<(&str, &str)> {
     rewrite
@@ -166,6 +166,55 @@ fn pitch(step: Step, alter: i16, octave: i16) -> Pitch {
         alter,
         octave,
     }
+}
+
+#[test]
+fn regrouping_in_compound_time_preserves_divisions_and_other_edits() {
+    let source = r#"<score-partwise version="4.0">
+<part-list><score-part id="P1"><part-name>Flute</part-name></score-part></part-list><part id="P1">
+<measure number="1"><attributes><divisions>4</divisions><key><fifths>0</fifths></key><time><beats>6</beats><beat-type>8</beat-type></time></attributes>
+<note><rest/><duration>2</duration><voice>2</voice><type>eighth</type></note>
+<note><rest/><duration>4</duration><voice>2</voice><type>quarter</type></note>
+<note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch><duration>6</duration><voice>2</voice><type>quarter</type><dot/><accidental>sharp</accidental></note>
+</measure></part></score-partwise>"#;
+    let mut config = Config::default();
+    config
+        .rules
+        .insert("rhythm/rest-grouping".to_owned(), Level::Info.into());
+    let score = scorelint_musicxml::parse(source).unwrap();
+    let report = analyze_with_rules(&score, &config, &[&RestGroupingRule]).unwrap();
+    let merge = report.findings[0]
+        .suggestion
+        .as_ref()
+        .unwrap()
+        .edit
+        .clone()
+        .unwrap();
+    let note = &score.parts[0].measures[0].events[2].notes[0];
+    let respell = SemanticEdit::Respell {
+        location: note.location.clone(),
+        written: pitch(Step::D, -1, 4),
+        sounding_midi: 61,
+    };
+    let rewrite = apply(source, &[merge.clone(), respell]).unwrap();
+    assert_eq!(rewrite.applied(), 2, "{:?}", skipped(&rewrite));
+    let output = String::from_utf8(rewrite.source).unwrap();
+    let score = scorelint_musicxml::parse(&output).unwrap();
+    let events = &score.parts[0].measures[0].events;
+    assert_eq!(events[0].duration, scorelint_core::Time::new(3, 8));
+    assert_eq!(events[0].voice, "2");
+    assert_eq!(events[1].start, scorelint_core::Time::new(3, 8));
+    assert_eq!(events[1].notes[0].written, Some(pitch(Step::D, -1, 4)));
+    assert!(output.contains("<type>quarter</type>\n  <dot/>"));
+
+    let with_direction = source.replacen(
+        "</note>",
+        "</note><direction><direction-type><words>Keep</words></direction-type></direction>",
+        1,
+    );
+    let rewrite = apply(&with_direction, &[merge]).unwrap();
+    assert_eq!(rewrite.applied(), 0);
+    assert_eq!(rewrite.source, with_direction.as_bytes());
 }
 
 #[test]

@@ -46,6 +46,7 @@ fn recommended() -> Config {
         "orchestral/range",
         "rhythm/strong-boundary",
         "rhythm/beam-boundary",
+        "rhythm/rest-grouping",
         "spelling/melodic-interval",
         "spelling/chromatic-direction",
         "spelling/accidental-churn",

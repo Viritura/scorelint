@@ -18,8 +18,10 @@ use serde_json::Value;
 use crate::value::invalid;
 use crate::{parse, Result};
 
+mod regroup;
 mod split;
 
+pub(crate) use regroup::regroup_rests;
 pub(crate) use split::{pointer_key, References, INVALID};
 pub(crate) use split::{split_beam, split_event};
 
@@ -71,12 +73,23 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
     let mut respelled = BTreeMap::new();
     let mut moved = BTreeMap::new();
     let mut changes = Vec::new();
-    let mut splits = Vec::new();
+    let mut structural = Vec::new();
     for (index, edit) in edits.iter().enumerate() {
         match edit {
             SemanticEdit::SplitEvent { location, .. }
             | SemanticEdit::SplitBeam { location, .. } => {
-                splits.push((index, location));
+                structural.push((index, location, location, false));
+            }
+            SemanticEdit::RegroupRests(edit) => {
+                if let Some((first, rest)) = edit.rests.split_first() {
+                    structural.push((index, first, rest.last().unwrap_or(first), true));
+                } else {
+                    changes.push(Change::skipped(
+                        index,
+                        SourceLocation::new(""),
+                        "no rests were selected",
+                    ));
+                }
             }
             SemanticEdit::FillMeasureRests { staff, measures } => {
                 for location in measures {
@@ -147,15 +160,20 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
             }
         }
     }
-    // Splits insert or remove array items, so they run last and from the end
-    // of the document back, which keeps every earlier selector valid.
-    splits.sort_by_key(|split| std::cmp::Reverse(pointer_key(&split.1.selector)));
-    let mut split_targets = BTreeSet::new();
-    // The source as it reads before the next split; skipped splits leave it
-    // unchanged.
+    // Work back from the last affected selector. A regrouping takes priority
+    // over a split of one of its rests, but only if it can be applied safely.
+    structural.sort_by_key(|entry| std::cmp::Reverse((pointer_key(&entry.2.selector), entry.3)));
+    let mut changed_targets = BTreeSet::new();
     let mut current: Option<std::result::Result<Value, String>> = None;
-    for (index, location) in splits {
-        let result = if split_targets.insert(location.selector.clone()) {
+    for (index, location, _, _) in structural {
+        let targets = match &edits[index] {
+            SemanticEdit::RegroupRests(edit) => edit.rests.as_slice(),
+            _ => std::slice::from_ref(location),
+        };
+        let result = if !targets
+            .iter()
+            .any(|at| changed_targets.contains(&at.selector))
+        {
             let read = current.get_or_insert_with(|| {
                 serde_json::from_str::<Value>(&text).map_err(|error| error.to_string())
             });
@@ -178,18 +196,24 @@ pub fn apply(input: &str, edits: &[SemanticEdit]) -> Result<Rewrite> {
                         SemanticEdit::SplitBeam { at, .. } => {
                             split_beam(&score, &scope, &WholeDocument, &mut text, location, at)
                         }
-                        _ => unreachable!("only splits are deferred"),
+                        SemanticEdit::RegroupRests(edit) => regroup_rests(
+                            &score,
+                            &scope,
+                            &References::new(current),
+                            &WholeDocument,
+                            &mut text,
+                            edit,
+                        ),
+                        _ => unreachable!("only structural edits are deferred"),
                     }
                 }
                 Err(error) => Err(error.clone()),
             }
         } else {
-            Err(format!(
-                "{} was already split by an earlier edit",
-                location.selector
-            ))
+            Err(format!("{} overlaps an earlier edit", location.selector))
         };
         if result.is_ok() {
+            changed_targets.extend(targets.iter().map(|at| at.selector.clone()));
             current = None;
         }
         changes.push(Change {

@@ -699,6 +699,77 @@ fn directories_are_searched_and_unreadable_scores_do_not_stop_the_run() {
 }
 
 #[test]
+fn fix_regroups_plain_rests_in_mnx_and_musicxml() {
+    let dir = TempDir::new().unwrap();
+    let mnx_path = dir.path().join("rests.mnx");
+    let xml_path = dir.path().join("rests.musicxml");
+    let note = r#"{"type":"event","id":"entrance","duration":{"base":"half"},"notes":[{"pitch":{"step":"C","octave":4}}]}"#;
+    let mnx = format!(
+        r#"{{"mnx":{{"version":1}},"global":{{"measures":[{{"time":{{"count":4,"unit":4}}}},{{}}]}},
+        "parts":[{{"id":"P1","measures":[
+        {{"sequences":[{{"content":[{quarter},{quarter},{note}]}}]}},
+        {{"sequences":[{{"voice":"1","content":[{half},{half}]}}]}}
+        ]}}]}}"#,
+        quarter = r#"{"type":"event","duration":{"base":"quarter"},"rest":{}}"#,
+        half = r#"{"type":"event","duration":{"base":"half"},"rest":{}}"#,
+    );
+    let xml = r#"<score-partwise version="4.0">
+<part-list><score-part id="P1"><part-name>Flute</part-name></score-part></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+<note><rest/><duration>1</duration><type>quarter</type></note>
+<note><rest/><duration>1</duration><type>quarter</type></note>
+<note id="entrance"><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+</measure><measure number="2"><note><rest/><duration>2</duration><type>half</type></note><note><rest/><duration>2</duration><type>half</type></note></measure>
+</part></score-partwise>"#;
+    fs::write(&mnx_path, &mnx).unwrap();
+    fs::write(&xml_path, xml).unwrap();
+    let paths = [mnx_path.to_str().unwrap(), xml_path.to_str().unwrap()];
+    let preview = run(&["fix", "--dry-run", paths[0], paths[1]]);
+    assert!(preview.status.success(), "{preview:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&preview.stdout)
+            .matches("Would apply [rhythm/rest-grouping]")
+            .count(),
+        4
+    );
+    assert_eq!(fs::read_to_string(&mnx_path).unwrap(), mnx);
+    assert_eq!(fs::read_to_string(&xml_path).unwrap(), xml);
+    let applied = run(&["fix", paths[0], paths[1]]);
+    assert!(applied.status.success(), "{applied:?}");
+    for path in paths {
+        let output = fs::read_to_string(path).unwrap();
+        let score = if path.ends_with(".mnx") {
+            assert!(output.contains(note));
+            scorelint_mnx::parse(&output).unwrap()
+        } else {
+            assert!(output.contains(r#"<note id="entrance"><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>"#));
+            scorelint_musicxml::parse(&output).unwrap()
+        };
+        let measures = &score.parts[0].measures;
+        assert_eq!(measures[0].events.len(), 2);
+        assert_eq!(
+            measures[0].events[0].kind,
+            scorelint_core::model::EventKind::Rest
+        );
+        assert_eq!(
+            measures[0].events[0].duration,
+            scorelint_core::Time::new(1, 2)
+        );
+        assert_eq!(measures[0].events[1].start, scorelint_core::Time::new(1, 2));
+        assert_eq!(measures[1].events.len(), 1);
+        assert!(measures[1].events[0].full_measure_rest);
+    }
+    let rerun = run(&["fix", paths[0], paths[1]]);
+    assert!(rerun.status.success(), "{rerun:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&rerun.stdout)
+            .matches("No edits proposed")
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn fix_previews_with_dry_run_then_writes_mnx_and_musicxml() {
     let directory = TempDir::new().unwrap();
     let root = directory.path();
