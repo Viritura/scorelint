@@ -126,6 +126,14 @@ sequence, so they are applied only with `scorelint fix`.
 - **Slur ends:** the MNX slur must still end on a single note whose chain of
   ordinary ties leads to the proposed note. Its `target` and `endNote` are
   then set to the last tied note.
+- **Splits:** an MNX note or rest is split into tied notes or separate rests
+  at the crossed boundaries, outside tuplets and grace groups. Markings
+  follow the tie as engraved: accents, marcato, soft accents, stress,
+  unstress, tenuto, and Viritura arpeggios stay on the first piece;
+  staccato, staccatissimo, spiccato, and breath marks go on the last; a
+  single-note tremolo is repeated on every piece. A lyric syllable and the
+  slurs the note starts stay on the first piece, and slurs that end on it end
+  on the last. Events with other markings or properties are skipped.
 
 The rewritten file is read again before it is saved. Each target is listed as
 applied or skipped with a reason. Findings without a proposal, such as a blank

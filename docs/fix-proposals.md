@@ -87,12 +87,31 @@ dots). The writer skips it, and no proposal is returned, when:
 - the event is a grace note, in a tuplet, or not directly in a sequence's
   `content`;
 - the event or its notes have properties the writer does not know how to
-  divide;
-- the event's ID is referenced elsewhere, for example by a beam, slur, or
-  tie, or a note ID is referenced other than as a tie `target`;
+  divide, including markings other than those listed below;
+- the event's ID is referenced other than by a slur or lyric extender that
+  ends on it, for example by a beam; a note ID is referenced other than by a
+  tie `target` or a slur's `startNote` or `endNote`; or a slur ends on a note
+  that is also tied into or starts a slur;
 - a beam has hooks or unknown properties, or splitting it would leave a
   secondary beam on one note.
 
 Tied notes keep each note's ID on the first piece and get new unique IDs on
 the later pieces. The original ties move to the last piece, and
 `accidentalDisplay` stays on the first piece.
+
+Markings and other attachments follow the tie as engravers place them:
+
+| Attachment | Piece |
+|---|---|
+| `accent`, `strongAccent`, `softAccent`, `stress`, `unstress`, `tenuto` | first |
+| `staccato`, `staccatissimo`, `spiccato`, `breath` | last |
+| `tremolo` (single-note) | every piece |
+| `markings._x.viritura.arpeggio` | first |
+| `lyrics` | first |
+| `slurs` the event starts | first |
+
+Slurs and lyric extenders that end on the event end on its last piece: the
+event's ID moves to the last piece, as does the ID of a note named by a slur's
+`endNote`, and the first piece gets a new note ID instead. Nothing outside the
+event changes, so every patch still stays in its measure. Rests follow the
+same table.

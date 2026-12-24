@@ -26,7 +26,7 @@ fn eighths(prefix: &str) -> String {
 fn input() -> String {
     let rest = r#"{"type":"event","duration":{"base":"quarter"},"rest":{}}"#;
     let tied = r#"{"type":"event","duration":{"base":"quarter","dots":1},"notes":[{"id":"d","pitch":{"step":"D","octave":4},"accidentalDisplay":{"show":true}}]}"#;
-    let marked = r#"{"type":"event","duration":{"base":"half"},"markings":{"accent":{}},"notes":[{"pitch":{"step":"E","octave":4}}]}"#;
+    let marked = r#"{"type":"event","duration":{"base":"half"},"markings":{"bowDirection":{"direction":"up"}},"notes":[{"pitch":{"step":"E","octave":4}}]}"#;
     let first = format!(
         r#"{{"sequences":[{{"content":[{},{rest},{tied},{rest}]}}]}}"#,
         note("", "eighth", "C")

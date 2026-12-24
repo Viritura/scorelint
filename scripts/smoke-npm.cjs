@@ -64,7 +64,8 @@ function checkProposals(bindings) {
   assert.equal(set.source.format, "mnx");
   assert.equal(set.source.sha256, crypto.createHash("sha256").update(source).digest("hex"));
   assert.equal(set.source.sha256, report.sourceSha256);
-  assert.equal(set.proposals.length, 4);
+  // Measure 3's accented half note is split too, with its accent on the first piece.
+  assert.equal(set.proposals.length, 5);
   const key = (item) => JSON.stringify([item.ruleId, item.location.selector, item.message]);
   const findings = new Map(report.findings.map((finding) => [key(finding), finding]));
   for (const proposal of set.proposals) {
@@ -78,10 +79,10 @@ function checkProposals(bindings) {
   const patched = JSON.parse(source);
   for (const op of set.proposals.flatMap((proposal) => proposal.patch)) applyOperation(patched, op);
   const after = JSON.parse(bindings.analyze(JSON.stringify(patched), "mnx", config));
-  assert.deepEqual(
-    after.findings.map((finding) => finding.location.selector),
-    ["/parts/0/measures/2/sequences/0/content/1"]
-  );
+  assert.deepEqual(after.findings, []);
+  const accented = patched.parts[0].measures[2].sequences[0].content;
+  assert.deepEqual(accented[1].markings, { accent: {} });
+  assert.equal(accented[2].markings, undefined);
   assert.throws(() => bindings.proposeFixes(source, "musicxml", config), /only available for MNX/);
 }
 
@@ -157,7 +158,7 @@ if (!JSON.parse(analyze(readFileSync(0, "utf8"), "mnx", "{}")).findings.length) 
 if (typeof proposeFixes !== "function") process.exit(2);
 const proposals = JSON.parse(proposeFixes(readFileSync(process.argv[2], "utf8"), "mnx",
   JSON.stringify({ rules: { "rhythm/strong-boundary": "info", "rhythm/beam-boundary": "info" } })));
-if (proposals.kind !== "scorelint-fix-proposals" || proposals.proposals.length !== 4) process.exit(3);
+if (proposals.kind !== "scorelint-fix-proposals" || proposals.proposals.length !== 5) process.exit(3);
 if (JSON.parse(describeRules("{}")).kind !== "scorelint-rules") process.exit(4);
 `);
       const browser = spawnSync(process.execPath,

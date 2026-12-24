@@ -192,6 +192,64 @@ fn respellings_and_slur_moves_propose_the_same_fixes_both_ways() {
 }
 
 #[test]
+fn marked_and_slurred_splits_propose_the_same_fixes_both_ways() {
+    // Slurs from measure 0 end on the crossing notes of measure 1, which
+    // carry markings, lyrics, and slurs of their own.
+    let event = |id: &str, base: &str, note: &str| {
+        json!({ "type": "event", "id": id, "duration": { "base": base },
+            "notes": [{ "id": note, "pitch": { "step": "C", "octave": 4 } }] })
+    };
+    let mut from = event("w", "half", "wn");
+    from["slurs"] = json!([{ "target": "x", "endNote": "xn" }]);
+    let mut other = event("v", "half", "vn");
+    other["slurs"] = json!([{ "target": "x" }]);
+    let mut crossing = event("x", "half", "xn");
+    crossing["markings"] = json!({ "accent": {}, "staccato": {}, "tremolo": { "marks": 3 } });
+    crossing["lyrics"] = json!({ "lines": { "1": { "text": "la" } } });
+    crossing["slurs"] = json!([{ "target": "z" }]);
+    let mut rest = json!({ "type": "event", "duration": { "base": "half" }, "rest": {} });
+    rest["markings"] = json!({ "breath": {} });
+    let mut unknown = event("u", "half", "un");
+    unknown["markings"] = json!({ "bowDirection": { "direction": "up" } });
+    let eighth = |id: &str| event(id, "eighth", &format!("{id}n"));
+    let dotted = |id: &str| {
+        let mut event = event(id, "quarter", &format!("{id}n"));
+        event["duration"]["dots"] = json!(1);
+        event
+    };
+    let document = json!({
+        "mnx": { "version": 1 },
+        "global": { "measures": [{ "time": { "count": 4, "unit": 4 } }, {}, {}, {}] },
+        "parts": [{ "id": "p", "measures": [
+            { "sequences": [{ "content": [from, other] }] },
+            { "sequences": [{ "content": [eighth("a"), crossing, dotted("z")] }] },
+            { "sequences": [{ "content": [eighth("b"), rest, dotted("c")] }] },
+            { "sequences": [{ "content": [eighth("d"), unknown, dotted("e")] }] }
+        ] }]
+    })
+    .to_string();
+    let found = findings(&document);
+    let set = assert_same(&document, &found, 0);
+    // The marked note and rest are split; the unknown marking is not.
+    let selectors: Vec<&str> = set["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|proposal| proposal["location"]["selector"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        selectors,
+        [
+            "/parts/0/measures/2/sequences/0/content/1",
+            "/parts/0/measures/1/sequences/0/content/1",
+        ]
+    );
+    assert!(found
+        .iter()
+        .any(|finding| finding.location.selector == "/parts/0/measures/3/sequences/0/content/1"));
+}
+
+#[test]
 fn edits_outside_part_measures_fall_back_to_the_whole_document() {
     let source = include_str!("../../../fixtures/rhythm-fixes.mnx");
     let edit = SemanticEdit::SplitEvent {
