@@ -374,3 +374,192 @@ fn a_slur_moves_to_the_last_tied_note_that_the_rule_proposed() {
     );
     assert!(findings(&output).is_empty());
 }
+
+fn split(selector: &str, quarters: usize) -> SemanticEdit {
+    SemanticEdit::SplitEvent {
+        location: SourceLocation::new(selector),
+        durations: vec![scorelint_core::Time::new(1, 4); quarters],
+    }
+}
+
+/// One part of 4/4 measures, each given as its sequence's content.
+fn measures(contents: &[&str]) -> String {
+    let measures: Vec<String> = contents
+        .iter()
+        .map(|content| format!(r#"{{"sequences":[{{"content":[{content}]}}]}}"#))
+        .collect();
+    score(
+        &format!(r#"{{"id":"p","measures":[{}]}}"#, measures.join(",")),
+        contents.len(),
+    )
+}
+
+const QUARTER: &str =
+    r#"{"type":"event","duration":{"base":"quarter"},"notes":[{"pitch":{"step":"C","octave":4}}]}"#;
+
+fn content(source: &[u8], measure: usize) -> Vec<serde_json::Value> {
+    let written: serde_json::Value = serde_json::from_slice(source).unwrap();
+    written["parts"][0]["measures"][measure]["sequences"][0]["content"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn split_notes_keep_markings_lyrics_and_slurs_where_engravers_place_them() {
+    // A slur from the previous measure ends on the half note, which starts
+    // its own slur to the next note and carries a lyric and markings.
+    let from = r#"{"type":"event","id":"w","duration":{"base":"whole"},"slurs":[{"target":"x","endNote":"n"}],"notes":[{"id":"m","pitch":{"step":"C","octave":4}}]}"#;
+    let half = r#"{"type":"event","id":"x","duration":{"base":"half"},
+        "markings":{"accent":{},"tenuto":{},"staccato":{},"tremolo":{"marks":2},"_x":{"viritura":{"arpeggio":{}}}},
+        "lyrics":{"lines":{"1":{"text":"la","type":"single"}}},
+        "slurs":[{"target":"y","side":"up"}],
+        "notes":[{"id":"n","pitch":{"step":"D","octave":4}}]}"#;
+    let next = r#"{"type":"event","id":"y","duration":{"base":"quarter"},"notes":[{"id":"o","pitch":{"step":"E","octave":4}}]}"#;
+    let source = measures(&[from, &format!("{QUARTER},{half},{next}")]);
+    let rewrite = apply(
+        &source,
+        &[split("/parts/0/measures/1/sequences/0/content/1", 2)],
+    )
+    .unwrap();
+    assert_eq!(skipped(&rewrite), []);
+    let content = content(&rewrite.source, 1);
+    assert_eq!(
+        content[1],
+        serde_json::json!({
+            "type": "event",
+            "duration": { "base": "quarter" },
+            "markings": { "accent": {}, "tenuto": {}, "tremolo": { "marks": 2 }, "_x": { "viritura": { "arpeggio": {} } } },
+            "lyrics": { "lines": { "1": { "text": "la", "type": "single" } } },
+            "slurs": [{ "target": "y", "side": "up" }],
+            "notes": [{ "id": "n-1", "pitch": { "step": "D", "octave": 4 }, "ties": [{ "target": "n" }] }]
+        })
+    );
+    // The incoming slur's target and end note now name the end of the tie.
+    assert_eq!(
+        content[2],
+        serde_json::json!({
+            "type": "event",
+            "id": "x",
+            "duration": { "base": "quarter" },
+            "markings": { "staccato": {}, "tremolo": { "marks": 2 } },
+            "notes": [{ "id": "n", "pitch": { "step": "D", "octave": 4 } }]
+        })
+    );
+    let score = scorelint_mnx::parse(std::str::from_utf8(&rewrite.source).unwrap()).unwrap();
+    let ends: Vec<Vec<&str>> = score.parts[0]
+        .slurs
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|slur| {
+            slur.end_notes
+                .iter()
+                .map(|note| note.selector.as_str())
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            ["/parts/0/measures/1/sequences/0/content/2/notes/0"],
+            ["/parts/0/measures/1/sequences/0/content/3/notes/0"],
+        ]
+    );
+}
+
+#[test]
+fn a_tied_note_keeps_its_id_where_ties_and_slurs_start_from_it() {
+    // The note is tied into and starts a slur, so its ID stays on the first
+    // piece; a slur ending on the event without naming a note still moves.
+    let tied = r#"{"type":"event","duration":{"base":"half","dots":1},"notes":[{"id":"a","pitch":{"step":"C","octave":4},"ties":[{"target":"b"}]}]}"#;
+    let half = r#"{"type":"event","id":"x","duration":{"base":"half"},"slurs":[{"target":"y","startNote":"b"}],"notes":[{"id":"b","pitch":{"step":"C","octave":4}}]}"#;
+    let back = r#"{"type":"event","id":"y","duration":{"base":"quarter"},"slurs":[{"target":"x"}],"notes":[{"pitch":{"step":"E","octave":4}}]}"#;
+    let source = measures(&[
+        &format!("{tied},{QUARTER}"),
+        &format!("{QUARTER},{half},{back}"),
+    ]);
+    let rewrite = apply(
+        &source,
+        &[split("/parts/0/measures/1/sequences/0/content/1", 2)],
+    )
+    .unwrap();
+    assert_eq!(skipped(&rewrite), []);
+    let content = content(&rewrite.source, 1);
+    assert_eq!(content[1].get("id"), None);
+    assert_eq!(
+        content[1]["slurs"],
+        serde_json::json!([{ "target": "y", "startNote": "b" }])
+    );
+    assert_eq!(
+        content[1]["notes"][0],
+        serde_json::json!({ "id": "b", "pitch": { "step": "C", "octave": 4 }, "ties": [{ "target": "b-2" }] })
+    );
+    assert_eq!(content[2]["id"], "x");
+    assert_eq!(content[2]["notes"][0]["id"], "b-2");
+}
+
+#[test]
+fn split_rests_keep_their_markings_on_the_engraved_piece() {
+    let rest = r#"{"type":"event","duration":{"base":"half"},"rest":{},"markings":{"breath":{},"strongAccent":{}}}"#;
+    let source = measures(&[&format!("{QUARTER},{rest},{QUARTER}")]);
+    let rewrite = apply(
+        &source,
+        &[split("/parts/0/measures/0/sequences/0/content/1", 2)],
+    )
+    .unwrap();
+    assert_eq!(skipped(&rewrite), []);
+    let content = content(&rewrite.source, 0);
+    assert_eq!(
+        content[1]["markings"],
+        serde_json::json!({ "strongAccent": {} })
+    );
+    assert_eq!(content[2]["markings"], serde_json::json!({ "breath": {} }));
+}
+
+#[test]
+fn events_with_markings_or_references_it_cannot_place_are_not_split() {
+    let half = |extra: &str| {
+        format!(
+            r#"{{"type":"event","id":"x","duration":{{"base":"half"}}{extra},"notes":[{{"id":"n","pitch":{{"step":"C","octave":4}}}}]}}"#
+        )
+    };
+    let cases = [
+        (
+            half(r#","markings":{"accent":{},"bowDirection":{"direction":"up"}}"#),
+            String::new(),
+            r#"markings with "bowDirection" are not split"#,
+        ),
+        (
+            half(r#","markings":{"_x":{"viritura":{"trill":{}}}}"#),
+            String::new(),
+            r#"markings with "_x.viritura.trill" are not split"#,
+        ),
+        (
+            half(r#","markings":{"tremolo":{"id":"t","marks":3}}"#),
+            String::new(),
+            r#"a "tremolo" marking with an ID cannot be repeated"#,
+        ),
+        // A slur ends on the note, which is also tied into.
+        (
+            half(""),
+            r#"{"type":"event","id":"w","duration":{"base":"whole"},"slurs":[{"target":"x","endNote":"n"}],"notes":[{"id":"m","pitch":{"step":"C","octave":4},"ties":[{"target":"n"}]}]}"#.to_owned(),
+            r#"a slur ends on note "n", which a tie or slur also starts from or reaches"#,
+        ),
+    ];
+    for (event, before, reason) in cases {
+        let measure = format!("{QUARTER},{event},{QUARTER}");
+        let source = if before.is_empty() {
+            measures(&[&measure])
+        } else {
+            measures(&[&before, &measure])
+        };
+        let selector = format!(
+            "/parts/0/measures/{}/sequences/0/content/1",
+            usize::from(!before.is_empty())
+        );
+        let rewrite = apply(&source, &[split(&selector, 2)]).unwrap();
+        assert_eq!(skipped(&rewrite), [(selector.as_str(), reason)]);
+        assert_eq!(rewrite.source, source.as_bytes());
+    }
+}

@@ -1,11 +1,23 @@
 //! Split events and beams at metric boundaries.
 //!
 //! Only plain material is split: an event in a sequence's top-level content,
-//! outside tuplets and grace groups, with no slurs, markings, lyrics, or other
-//! fields this writer does not understand, and with nothing else referring to
+//! outside tuplets and grace groups, with no fields this writer does not
+//! understand, and with nothing but slurs and lyric extenders referring to
 //! it. A note's later pieces are tied from the piece before, and its existing
-//! ties leave from its last piece. Beams with hooks are left alone, as is any
-//! split that would leave a secondary beam on one note.
+//! ties leave from its last piece.
+//!
+//! Attachments follow the tie as engravers place them. Accents, marcato,
+//! soft accents, stress, unstress, tenuto, and an arpeggio mark the attack and
+//! stay on the first piece. Staccato, staccatissimo, spiccato, and a breath
+//! mark belong to the release and go on the last. A single-note tremolo is
+//! repeated on every piece. A lyric syllable stays on the first piece, and the
+//! slurs the event starts start there too. Slurs and lyric extenders that end
+//! on the event end on its last piece, so the event's ID, and the ID of any
+//! note a slur names as its end, move there. Other markings and extensions
+//! are not split.
+//!
+//! Beams with hooks are left alone, as is any split that would leave a
+//! secondary beam on one note.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -19,7 +31,7 @@ type Outcome = std::result::Result<(), String>;
 /// How a skipped split whose result would not read back begins its reason.
 pub(crate) const INVALID: &str = "the split score would not be valid";
 
-const EVENT_KEYS: [&str; 7] = [
+const EVENT_KEYS: [&str; 10] = [
     "type",
     "id",
     "duration",
@@ -27,9 +39,88 @@ const EVENT_KEYS: [&str; 7] = [
     "notes",
     "staff",
     "stemDirection",
+    "markings",
+    "lyrics",
+    "slurs",
 ];
 const NOTE_KEYS: [&str; 5] = ["id", "pitch", "accidentalDisplay", "ties", "written"];
 const BEAM_KEYS: [&str; 2] = ["events", "inner"];
+
+/// Which of a split event's tied pieces carries a marking or other attachment.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    First,
+    Last,
+    Every,
+}
+
+impl Place {
+    fn holds(self, piece: usize, last: usize) -> bool {
+        match self {
+            Self::First => piece == 0,
+            Self::Last => piece == last,
+            Self::Every => true,
+        }
+    }
+}
+
+/// Where an event marking goes when the event becomes tied pieces.
+/// Accents and tenuto mark the attack, so they stay on the first note of the
+/// tie. Staccato-family marks shorten the sound where it is released, and a
+/// breath mark follows the sound, so they go on the last note. A
+/// single-note tremolo continues through every tied note.
+fn marking_place(key: &str) -> Option<Place> {
+    match key {
+        "accent" | "strongAccent" | "softAccent" | "stress" | "unstress" | "tenuto" => {
+            Some(Place::First)
+        }
+        "staccato" | "staccatissimo" | "spiccato" | "breath" => Some(Place::Last),
+        "tremolo" => Some(Place::Every),
+        _ => None,
+    }
+}
+
+/// Viritura marking extensions under `markings/_x/viritura`. An arpeggio is
+/// played at the attack, so it stays on the first note.
+const VIRITURA_FIRST: [&str; 1] = ["arpeggio"];
+
+/// The place of each marking in `markings`, or why the event is not split.
+fn marking_places(markings: &Value) -> std::result::Result<Vec<(&str, Place)>, String> {
+    let markings = markings
+        .as_object()
+        .ok_or("the event's markings are not an object")?;
+    let mut places = Vec::new();
+    for (key, value) in markings {
+        if key == "_x" {
+            let extensions = value
+                .as_object()
+                .ok_or("the event's marking extensions are not an object")?;
+            for (vendor, extension) in extensions {
+                let extension = extension
+                    .as_object()
+                    .filter(|_| vendor == "viritura")
+                    .ok_or_else(|| format!("markings with \"_x.{vendor}\" are not split"))?;
+                if let Some(name) = extension
+                    .keys()
+                    .find(|name| !VIRITURA_FIRST.contains(&name.as_str()))
+                {
+                    return Err(format!(
+                        "markings with \"_x.viritura.{name}\" are not split"
+                    ));
+                }
+            }
+            places.push((key.as_str(), Place::First));
+            continue;
+        }
+        let place =
+            marking_place(key).ok_or_else(|| format!("markings with {key:?} are not split"))?;
+        if place == Place::Every && value.get("id").is_some() {
+            return Err(format!("a {key:?} marking with an ID cannot be repeated"));
+        }
+        places.push((key.as_str(), place));
+    }
+    Ok(places)
+}
 
 fn index(token: &str) -> Option<usize> {
     (!token.is_empty()
@@ -62,10 +153,23 @@ fn indices(selector: &str, shape: &[&str]) -> Option<Vec<usize>> {
 struct Uses {
     /// String values equal to it.
     all: usize,
-    /// Whether one sits under a key other than `id` or `target`.
-    other: bool,
-    /// Whether one sits under `id`.
-    id: bool,
+    /// Under `id`.
+    id: usize,
+    /// Slur and lyric extender `target`s, which end on the event it names.
+    ends: usize,
+    /// Slur `endNote`s.
+    end_notes: usize,
+    /// Slur `startNote`s.
+    start_notes: usize,
+    /// Any other `target`, such as a tie's.
+    targets: usize,
+}
+
+impl Uses {
+    /// Uses under any other key.
+    fn other(&self) -> usize {
+        self.all - self.id - self.ends - self.end_notes - self.start_notes - self.targets
+    }
 }
 
 /// Every string value in a document, by the keys it sits under.
@@ -73,21 +177,35 @@ pub(crate) struct References<'a>(HashMap<&'a str, Uses>);
 
 impl<'a> References<'a> {
     pub(crate) fn new(root: &'a Value) -> Self {
-        fn visit<'a>(value: &'a Value, key: &'a str, found: &mut HashMap<&'a str, Uses>) {
+        /// `owner` is the key of the object or list that holds `key`.
+        fn visit<'a>(
+            value: &'a Value,
+            key: &'a str,
+            owner: &'a str,
+            found: &mut HashMap<&'a str, Uses>,
+        ) {
             match value {
                 Value::String(text) => {
                     let uses = found.entry(text).or_default();
                     uses.all += 1;
-                    uses.other |= key != "id" && key != "target";
-                    uses.id |= key == "id";
+                    match (key, owner) {
+                        ("id", _) => uses.id += 1,
+                        ("target", "slurs" | "extender") => uses.ends += 1,
+                        ("endNote", "slurs") => uses.end_notes += 1,
+                        ("startNote", "slurs") => uses.start_notes += 1,
+                        ("target", _) => uses.targets += 1,
+                        _ => {}
+                    }
                 }
-                Value::Array(items) => items.iter().for_each(|item| visit(item, key, found)),
-                Value::Object(map) => map.iter().for_each(|(key, item)| visit(item, key, found)),
+                Value::Array(items) => items.iter().for_each(|item| visit(item, key, owner, found)),
+                Value::Object(map) => map
+                    .iter()
+                    .for_each(|(inner, item)| visit(item, inner, key, found)),
                 _ => {}
             }
         }
         let mut found = HashMap::new();
-        visit(root, "", &mut found);
+        visit(root, "", "", &mut found);
         Self(found)
     }
 
@@ -168,11 +286,25 @@ pub(crate) fn split_event(
     if let Some(key) = raw.keys().find(|key| !EVENT_KEYS.contains(&key.as_str())) {
         return Err(format!("events with {key:?} are not split"));
     }
+    let markings = raw
+        .get("markings")
+        .map(marking_places)
+        .transpose()?
+        .unwrap_or_default();
+    if raw.get("slurs").is_some_and(|slurs| !slurs.is_array()) {
+        return Err("the event's slurs are not a list".to_owned());
+    }
+    // Slurs and lyric extenders that end on the event end on its last piece,
+    // the end of the tie, so the event's ID moves there.
+    let mut event_last = false;
     if let Some(id) = raw.get("id").and_then(Value::as_str) {
-        if references.uses(id).is_some_and(|uses| uses.all > 1) {
-            return Err(format!(
-                "event {id:?} is referred to elsewhere, such as by a beam"
-            ));
+        if let Some(uses) = references.uses(id) {
+            if uses.id > 1 || uses.all > uses.id + uses.ends {
+                return Err(format!(
+                    "event {id:?} is referred to elsewhere, such as by a beam"
+                ));
+            }
+            event_last = uses.ends > 0;
         }
     }
     let notes: Vec<&Map<String, Value>> = match raw.get("notes") {
@@ -184,20 +316,38 @@ pub(crate) fn split_event(
         Some(_) => return Err("the event's notes are not a list".to_owned()),
         None => Vec::new(),
     };
+    let last = durations.len() - 1;
+    // The piece that keeps each note's ID: the first, where ties and slurs
+    // start, unless a slur ends on the note.
+    let mut keepers = Vec::new();
     for note in &notes {
         if let Some(key) = note.keys().find(|key| !NOTE_KEYS.contains(&key.as_str())) {
             return Err(format!("notes with {key:?} are not split"));
         }
+        let mut keeper = 0;
         if let Some(id) = note.get("id").and_then(Value::as_str) {
-            if references.uses(id).is_some_and(|uses| uses.other) {
-                return Err(format!("note {id:?} is referred to by more than a tie"));
+            if let Some(uses) = references.uses(id) {
+                if uses.id > 1 || uses.ends > 0 || uses.other() > 0 {
+                    return Err(format!(
+                        "note {id:?} is referred to by more than a tie or slur"
+                    ));
+                }
+                if uses.end_notes > 0 {
+                    if uses.targets > 0 || uses.start_notes > 0 {
+                        return Err(format!(
+                            "a slur ends on note {id:?}, which a tie or slur also starts from or reaches"
+                        ));
+                    }
+                    keeper = last;
+                }
             }
         }
+        keepers.push(keeper);
     }
 
     // New IDs derive from the note's ID or source position, so proposals made
     // separately from one revision never create the same ID.
-    let used = |id: &str| references.uses(id).is_some_and(|uses| uses.id);
+    let used = |id: &str| references.uses(id).is_some_and(|uses| uses.id > 0);
     let mut created: Vec<String> = Vec::new();
     let mut ids: Vec<Vec<Option<String>>> = Vec::new();
     for (n, note) in notes.iter().enumerate() {
@@ -206,8 +356,12 @@ pub(crate) fn split_event(
             || format!("scorelint-p{part}m{measure}s{sequence}c{item}n{n}"),
             str::to_owned,
         );
-        let mut piece_ids = vec![own.map(str::to_owned)];
-        for j in 1..durations.len() {
+        let mut piece_ids = Vec::new();
+        for j in 0..durations.len() {
+            if j == keepers[n] {
+                piece_ids.push(own.map(str::to_owned));
+                continue;
+            }
             let mut id = format!("{base}-{}", j + 1);
             while used(&id) || created.contains(&id) {
                 id.push('x');
@@ -217,15 +371,41 @@ pub(crate) fn split_event(
         }
         ids.push(piece_ids);
     }
+    let event_ids: Vec<Option<String>> = (0..durations.len())
+        .map(|j| {
+            let keeper = if event_last { last } else { 0 };
+            raw.get("id")
+                .and_then(Value::as_str)
+                .filter(|_| j == keeper)
+                .map(str::to_owned)
+        })
+        .collect();
 
-    let last = durations.len() - 1;
     let pieces: Vec<Value> = values
         .into_iter()
         .enumerate()
         .map(|(j, value)| {
             let mut piece = raw.clone();
-            if j > 0 {
+            if event_ids[j].is_none() {
                 piece.remove("id");
+            }
+            if j > 0 {
+                // A lyric syllable is sung at the attack and its extender
+                // carries it through the tie; a slur starts where the tie does.
+                piece.remove("lyrics");
+                piece.remove("slurs");
+            }
+            if let Some(Value::Object(all)) = raw.get("markings") {
+                let kept: Map<String, Value> = markings
+                    .iter()
+                    .filter(|(_, place)| place.holds(j, last))
+                    .map(|(key, _)| ((*key).to_owned(), all[*key].clone()))
+                    .collect();
+                if kept.is_empty() {
+                    piece.remove("markings");
+                } else {
+                    piece.insert("markings".to_owned(), Value::Object(kept));
+                }
             }
             piece.insert("duration".to_owned(), value);
             if !notes.is_empty() {
@@ -287,7 +467,16 @@ pub(crate) fn split_event(
                 .find(|event| event.location.selector == at)
         });
         if piece.is_none_or(|piece| {
-            piece.start != position || piece.duration != *duration || piece.kind != event.kind
+            piece.start != position
+                || piece.duration != *duration
+                || piece.kind != event.kind
+                || piece.id != event_ids[j]
+                || piece.notes.len() != ids.len()
+                || piece
+                    .notes
+                    .iter()
+                    .zip(&ids)
+                    .any(|(note, ids)| note.id != ids[j])
         }) {
             return Err("the split score does not contain the expected pieces".to_owned());
         }
