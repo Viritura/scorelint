@@ -95,6 +95,7 @@ rest of the file is kept byte for byte.
 | Edit | Proposed by | MNX | MusicXML |
 |---|---|---|---|
 | `fillMeasureRests` | `voice/blank-measure` | yes | yes |
+| `regroupRests` | `rhythm/rest-grouping` | yes | yes |
 | `respell` | `spelling/*` | yes | yes |
 | `moveSlurEnd` | `slur/tie-interaction` | yes | not proposed, since slurs are not read |
 | `splitEvent` | `rhythm/strong-boundary` | yes | skipped |
@@ -103,15 +104,21 @@ rest of the file is kept byte for byte.
 Hosts can preview MNX fixes before applying them: `proposeFixes` in the
 WebAssembly package returns each fix that only changes a measure's beams or
 sequence content as a JSON patch tied to its finding, as described in
-[Fix proposals](docs/fix-proposals.md). Whole-measure rest fills add a
-sequence, so they are applied only with `scorelint fix`.
+[Fix proposals](docs/fix-proposals.md). Whole-measure rest fills and
+conversions change more than sequence content, so they are applied only
+with `scorelint fix`.
 
-- **Whole-measure rests:** the staff must still be blank in that measure, the
+- **Filling blank measures:** the staff must still be blank in that measure, the
   part must not share a layout staff, and the reader must fully represent the
   measure. MNX gets a `fullMeasure` sequence. MusicXML gets a
   `<rest measure="yes"/>` note lasting the whole measure, after a `<backup>`
   to the start of the bar when needed, so the measure needs a known time
   signature and divisions.
+- **Regrouping rests:** `scorelint fix --rule rhythm/rest-grouping score.mnx`
+  combines adjacent plain rests in one voice without changing the timing.
+  The writer skips rests with markings or references, and MusicXML rests
+  separated by elements such as directions. A voice that rests for the
+  entire measure can use a whole-measure rest.
 - **Respelling:** the note must still sound the pitch the rule saw, the new
   spelling must keep the written pitch, and tied notes are not respelled. MNX
   stores sounding pitch, so its spelling moves by the same number of staff
@@ -247,6 +254,7 @@ added these fields; version 1 reports had none.
 | `slur/tie-interaction` | off | `endpoint` | House-style check for a phrase slur ending on the `tie-start` or `tie-end` (the default option). Enabled by `orchestral-modern`. MNX only; grace-to-principal slurs are exempt. |
 | `rhythm/strong-boundary` | info | `meterGroups`, `allowSyncopation` | Notes and rests crossing strong metric boundaries. |
 | `rhythm/beam-boundary` | info | `meterGroups` | Explicit primary beams crossing those boundaries. |
+| `rhythm/rest-grouping` | info | `meterGroups` | Adjacent rests in one voice that conventional grouping can write with fewer rests, such as two quarter rests on beats 1 and 2 of 4/4 or a bar of rests that can become a whole-measure rest. |
 | `spelling/melodic-interval` | info | `allow` | Augmented and diminished melodic intervals, with a respelling that keeps both neighbouring intervals ordinary. `A1`, `A4`, and `d5` are allowed by default. |
 | `spelling/chromatic-direction` | info | `minLength` | Ascending-sharp and descending-flat advice for chromatic runs of at least `minLength` notes (default 4), tempered by the written key. |
 | `spelling/accidental-churn` | info | | Adjacent accidental changes on one letter where another spelling fits the key signature. |

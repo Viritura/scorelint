@@ -74,12 +74,14 @@ together with `scorelint fix`. Applying them in another order may not.
 |---|---|---|
 | `rhythm/strong-boundary` | Split a note or rest into tied notes or separate rests at the crossed primary boundaries | the sequence's `content` |
 | `rhythm/beam-boundary` | Split a beam at the crossed beat boundaries, including its secondary beams | the measure's `beams` |
+| `rhythm/rest-grouping` | Write adjacent plain rests as fewer rests without changing the voice or timing | the sequence's `content` |
 | `spelling/*` | Respell a note | the note's `pitch` |
 | `slur/tie-interaction` | Move a slur end to the end of its tie chain | the slur on its event |
 
-`voice/blank-measure` rest fills are not proposed: the writer adds a sequence
-for the rest, which is outside the measure-edit scope above. Apply them with
-`scorelint fix`.
+Whole-measure rest changes are not proposed: `voice/blank-measure` adds a
+sequence, and `rhythm/rest-grouping` adds a `fullMeasure` field to the existing
+sequence. Apply them with `scorelint fix`. For other regroupings, an applicable
+regrouping proposal takes precedence over a split proposal for the same rest.
 
 A split is proposed only when every piece is a single note value (up to two
 dots). The writer skips it, and no proposal is returned, when:

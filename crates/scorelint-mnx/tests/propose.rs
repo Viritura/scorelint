@@ -126,6 +126,68 @@ fn apply_operation(root: &mut Value, op: &Value) {
 }
 
 #[test]
+fn regrouping_replaces_overlapping_rest_splits_with_one_measure_patch() {
+    let rest =
+        |base, dots| json!({"type": "event", "duration": {"base": base, "dots": dots}, "rest": {}});
+    let source = json!({
+        "mnx": {"version": 1},
+        "global": {"measures": [{"time": {"count": 4, "unit": 4}}]},
+        "parts": [{"id": "p", "measures": [{"sequences": [{"content": [
+            rest("eighth", 0), rest("eighth", 1), rest("16th", 0),
+            serde_json::from_str::<Value>(&note("", "eighth", "C")).unwrap(),
+            serde_json::from_str::<Value>(&note("", "half", "C")).unwrap()
+        ]}]}]}]
+    });
+    let text = source.to_string();
+    let findings = findings(&text);
+    assert!(findings
+        .iter()
+        .any(|finding| finding.rule_id == "rhythm/strong-boundary"));
+    let proposals = propose(&text, &findings).unwrap()["proposals"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0]["ruleId"], "rhythm/rest-grouping");
+    let mut patched = source.clone();
+    for op in proposals[0]["patch"].as_array().unwrap() {
+        apply_operation(&mut patched, op);
+    }
+    let edits: Vec<_> = findings
+        .iter()
+        .filter_map(|finding| finding.suggestion.as_ref()?.edit.clone())
+        .collect();
+    let fixed = apply(&text, &edits).unwrap();
+    assert_eq!(fixed.applied(), 1);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fixed.source).unwrap(),
+        patched
+    );
+    assert_eq!(
+        patched["parts"][0]["measures"][0]["sequences"][0]["content"][0]["duration"]["base"],
+        "quarter"
+    );
+
+    // Adding a marking after linting makes the original edit unsafe.
+    let mut marked = source;
+    marked["parts"][0]["measures"][0]["sequences"][0]["content"][2]["markings"] =
+        json!({"breath": {}});
+    let edit = edits
+        .iter()
+        .find(|edit| {
+            matches!(
+                edit,
+                scorelint_core::diagnostic::SemanticEdit::RegroupRests(_)
+            )
+        })
+        .unwrap();
+    let before = marked.to_string();
+    let checked = apply(&before, std::slice::from_ref(edit)).unwrap();
+    assert_eq!(checked.applied(), 0);
+    assert_eq!(checked.source, before.as_bytes());
+}
+
+#[test]
 fn rhythm_fixes_apply_together_in_listed_order() {
     let source = input();
     let before = findings(&source);

@@ -212,9 +212,14 @@ impl<'a> References<'a> {
     fn uses(&self, text: &str) -> Option<&Uses> {
         self.0.get(text)
     }
+
+    pub(super) fn is_unreferenced(&self, id: &str) -> bool {
+        self.uses(id)
+            .is_some_and(|uses| uses.all == 1 && uses.id == 1)
+    }
 }
 
-fn note_value_json(duration: Time) -> Option<Value> {
+pub(super) fn note_value_json(duration: Time) -> Option<Value> {
     let (base, dots) = single_note_value(duration)?;
     let name = crate::value::base_name(base)?;
     Some(if dots == 0 {
@@ -222,6 +227,24 @@ fn note_value_json(duration: Time) -> Option<Value> {
     } else {
         json!({ "base": name, "dots": dots })
     })
+}
+
+pub(super) fn event_indices(selector: &str) -> Option<[usize; 4]> {
+    indices(
+        selector,
+        &[
+            "parts",
+            "#",
+            "measures",
+            "#",
+            "sequences",
+            "#",
+            "content",
+            "#",
+        ],
+    )?
+    .try_into()
+    .ok()
 }
 
 /// Re-check one event and replace it with its pieces. `references` covers the
@@ -236,21 +259,8 @@ pub(crate) fn split_event(
     durations: &[Time],
 ) -> Outcome {
     let selector = &location.selector;
-    let [part, measure, sequence, item] = indices(
-        selector,
-        &[
-            "parts",
-            "#",
-            "measures",
-            "#",
-            "sequences",
-            "#",
-            "content",
-            "#",
-        ],
-    )
-    .and_then(|found| <[usize; 4]>::try_from(found).ok())
-    .ok_or_else(|| format!("{selector} is not an event in a sequence's top-level content"))?;
+    let [part, measure, sequence, item] = event_indices(selector)
+        .ok_or_else(|| format!("{selector} is not an event in a sequence's top-level content"))?;
     let event = score
         .parts
         .get(part)

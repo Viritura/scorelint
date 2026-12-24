@@ -9,6 +9,7 @@ pub mod model;
 pub mod pitch;
 pub mod plugin;
 pub mod presets;
+pub mod rest_grouping;
 pub mod rules;
 
 pub use config::{Config, Level, PartConfig, PluginConfig, RuleSetting};

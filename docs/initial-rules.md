@@ -139,6 +139,25 @@ meter's unit, used when the source has none; for strong boundaries every
 group boundary then becomes primary. `allowSyncopation` (strong boundary only)
 allows a note, not a rest, that starts and ends on beats.
 
+### `rhythm/rest-grouping` (suggestion, info)
+
+- **Finding:** two quarter rests on beats 1 and 2 of 4/4; two eighth rests on
+  a beat; an eighth and a quarter rest on a 6/8 beat; a 4/4 bar written as two
+  half rests.
+- **Non-finding:** quarter rests on beats 2 and 3 of 4/4 or 3/4; quarter +
+  eighth rests in simple time; rests in different voices, hidden rests, or
+  rests in tuplets.
+- **Unavailable:** measures without a known meter.
+
+The rule uses the same conventional rest grouping as `rhythm/strong-boundary`.
+When no groups are written, it inherits that rule's `meterGroups` for meters
+without their own override. When both rules are on, it does not suggest a
+replacement that `rhythm/strong-boundary` would split.
+
+`scorelint fix` can apply the change to MNX and uncompressed MusicXML after
+checking that the rests are still adjacent plain rests and that the replacement
+preserves their timing and voice. Marked or referenced rests are skipped.
+
 ## Spelling
 
 Melodic passages follow one voice on one staff and continue across barlines

@@ -21,12 +21,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use scorelint_core::diagnostic::SemanticEdit;
 use scorelint_core::fix::ChangeStatus;
 use scorelint_core::model::{source_sha256, Event, Measure, Score};
+use scorelint_core::rest_grouping::RegroupRests;
 use scorelint_core::Finding;
 use serde_json::{json, Map, Value};
 
 use crate::fix::{
-    apply, measure_of, measure_spans, move_slur_end, pointer_key, respell, split_beam, split_event,
-    References, Reread, Respelling, Scope, INVALID,
+    apply, measure_of, measure_spans, move_slur_end, pointer_key, regroup_rests, respell,
+    split_beam, split_event, References, Reread, Respelling, Scope, INVALID,
 };
 use crate::value::invalid;
 use crate::{parse, MeasureReader, Pending, Result};
@@ -90,6 +91,30 @@ pub fn diff(path: &str, before: &Value, after: &Value, patch: &mut Vec<Value>) {
         }
         _ => patch.push(json!({ "op": "replace", "path": path, "value": after })),
     }
+}
+
+// Restrict array removals to this run even if a neighboring rest has the
+// same JSON value as a rewritten rest.
+fn regroup_patch(scope: &Scope<'_>, after: &Value, edit: &RegroupRests) -> Option<Vec<Value>> {
+    let (parent, index) = edit.rests.first()?.selector.rsplit_once('/')?;
+    let index = index.parse::<usize>().ok()?;
+    let local = scope.local(parent)?;
+    let old = scope.root.pointer(local)?.as_array()?;
+    let new = after.pointer(local)?.as_array()?;
+    let mut patch = Vec::new();
+    for offset in 0..edit.durations.len() {
+        let at = index + offset;
+        diff(
+            &format!("{parent}/{at}"),
+            old.get(at)?,
+            new.get(at)?,
+            &mut patch,
+        );
+    }
+    for at in (index + edit.durations.len()..index + edit.rests.len()).rev() {
+        patch.push(json!({ "op": "remove", "path": format!("{parent}/{at}") }));
+    }
+    Some(patch)
 }
 
 /// Whether `path` lies in a part measure's `beams`, or in the `content` of
@@ -278,6 +303,12 @@ fn measure_patch(document: &Document<'_>, edit: &SemanticEdit) -> Outcome {
         | SemanticEdit::SplitBeam { location, .. }
         | SemanticEdit::Respell { location, .. }
         | SemanticEdit::MoveSlurEnd { location, .. } => location,
+        SemanticEdit::RegroupRests(edit) => {
+            let Some(first) = edit.rests.first() else {
+                return Outcome::Skipped;
+            };
+            first
+        }
         // A rest fill adds a sequence, which is never measure-local.
         SemanticEdit::FillMeasureRests { .. } => return Outcome::Skipped,
     };
@@ -308,6 +339,9 @@ fn measure_patch(document: &Document<'_>, edit: &SemanticEdit) -> Outcome {
     let score = &document.score;
     let mut text = document.input[start..end].to_owned();
     let result = match edit {
+        SemanticEdit::RegroupRests(edit) => {
+            regroup_rests(score, &scope, &document.references, &check, &mut text, edit)
+        }
         SemanticEdit::SplitEvent { durations, .. } => split_event(
             score,
             &scope,
@@ -384,6 +418,9 @@ fn measure_patch(document: &Document<'_>, edit: &SemanticEdit) -> Outcome {
     if !confirmed {
         return Outcome::Undecided;
     }
+    if let SemanticEdit::RegroupRests(edit) = edit {
+        return regroup_patch(&scope, &after, edit).map_or(Outcome::Undecided, Outcome::Patch);
+    }
     let mut patch = Vec::new();
     diff(&base, old, &after, &mut patch);
     Outcome::Patch(patch)
@@ -402,6 +439,16 @@ fn document_patch(input: &str, before: &Value, edit: &SemanticEdit) -> Result<Op
         return Ok(None);
     }
     let after: Value = serde_json::from_slice(&rewrite.source)?;
+    if let SemanticEdit::RegroupRests(edit) = edit {
+        return Ok(regroup_patch(
+            &Scope {
+                base: "",
+                root: before,
+            },
+            &after,
+            edit,
+        ));
+    }
     let mut patch = Vec::new();
     diff("", before, &after, &mut patch);
     Ok(Some(patch))
@@ -434,13 +481,41 @@ fn proposals(input: &str, findings: &[Finding], by_measure: bool) -> Result<(Val
     let mut document = None;
     let mut document_edits = 0;
     let mut proposals = Vec::new();
-    for finding in findings {
+    // Let applicable regroupings claim their rests before proposing a split
+    // of any of those same rests, just as the batch writer does.
+    let is_regrouping = |finding: &&Finding| {
+        matches!(
+            finding
+                .suggestion
+                .as_ref()
+                .and_then(|suggestion| suggestion.edit.as_ref()),
+            Some(SemanticEdit::RegroupRests(_))
+        )
+    };
+    let mut regrouped = HashSet::new();
+    for finding in findings
+        .iter()
+        .filter(is_regrouping)
+        .chain(findings.iter().filter(|finding| !is_regrouping(finding)))
+    {
         let Some(suggestion) = &finding.suggestion else {
             continue;
         };
         let Some(edit) = &suggestion.edit else {
             continue;
         };
+        match edit {
+            SemanticEdit::RegroupRests(edit)
+                if edit.whole_measure
+                    || edit.rests.iter().any(|at| regrouped.contains(&at.selector)) =>
+            {
+                continue
+            }
+            SemanticEdit::SplitEvent { location, .. } if regrouped.contains(&location.selector) => {
+                continue
+            }
+            _ => {}
+        }
         let outcome = if by_measure {
             if document.is_none() {
                 // The writer reads the source before applying anything, and
@@ -474,6 +549,9 @@ fn proposals(input: &str, findings: &[Finding], by_measure: bool) -> Result<(Val
         let Some(first) = patch.first().and_then(|op| op["path"].as_str()) else {
             continue;
         };
+        if let SemanticEdit::RegroupRests(edit) = edit {
+            regrouped.extend(edit.rests.iter().map(|at| at.selector.clone()));
+        }
         let order = pointer_key(first);
         let mut proposal = Map::new();
         proposal.insert(

@@ -6,17 +6,18 @@ use serde_json::Value;
 use scorelint_core::config::{Config, Level};
 use scorelint_core::diagnostic::{Finding, MessageTemplate, SemanticEdit, Suggestion};
 use scorelint_core::model::{single_note_value, Event, EventKind, Fact, Meter, Score, Time};
+use scorelint_core::rest_grouping::{self, combinable_rest, RegroupRests};
 
 use scorelint_core::rules::validate_typed;
 use scorelint_core::{Rule, RuleResult};
 
-mod rest_grouping;
-
 pub struct MidBarRule;
 pub struct BeamRule;
+pub struct RestGroupingRule;
 
 const MID_BAR: &str = "rhythm/strong-boundary";
 const BEAMS: &str = "rhythm/beam-boundary";
+const REST_GROUPING: &str = "rhythm/rest-grouping";
 
 const REST_HIDES_BEATS: MessageTemplate = MessageTemplate::new(
     "restHidesBeats",
@@ -29,6 +30,11 @@ const NOTE_CROSSES_BEAT: MessageTemplate = MessageTemplate::new(
 const BEAM_CROSSES_BEAT: MessageTemplate = MessageTemplate::new(
     "beamCrossesBeat",
     "An explicit beam crosses a strong beat boundary",
+);
+
+const RESTS_COMBINE: MessageTemplate = MessageTemplate::new(
+    "restsCombine",
+    "These rests can be written with fewer rests",
 );
 
 #[derive(Deserialize)]
@@ -50,6 +56,12 @@ impl Default for MidBarOptions {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 struct BeamOptions {
+    meter_groups: BTreeMap<String, Vec<u32>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct RestGroupingOptions {
     meter_groups: BTreeMap<String, Vec<u32>>,
 }
 
@@ -410,6 +422,179 @@ impl Rule for BeamRule {
     }
 }
 
+/// Runs of two or more contiguous combinable rests in one voice on one staff.
+fn rest_runs(events: &[Event]) -> Vec<Vec<&Event>> {
+    let mut voices: BTreeMap<(u32, &str), Vec<&Event>> = BTreeMap::new();
+    for event in events.iter().filter(|event| !event.grace) {
+        voices
+            .entry((event.staff, event.voice.as_str()))
+            .or_default()
+            .push(event);
+    }
+    let mut runs = Vec::new();
+    for mut voice in voices.into_values() {
+        voice.sort_by_key(|event| event.start);
+        let mut run: Vec<&Event> = Vec::new();
+        for event in voice {
+            let contiguous = run
+                .last()
+                .is_some_and(|last| last.start + last.duration == event.start);
+            if !combinable_rest(event) || !contiguous {
+                if run.len() > 1 {
+                    runs.push(std::mem::take(&mut run));
+                } else {
+                    run.clear();
+                }
+            }
+            if combinable_rest(event) {
+                run.push(event);
+            }
+        }
+        if run.len() > 1 {
+            runs.push(run);
+        }
+    }
+    runs
+}
+
+impl Rule for RestGroupingRule {
+    fn id(&self) -> &'static str {
+        REST_GROUPING
+    }
+
+    fn description(&self) -> Option<&'static str> {
+        Some("Flags adjacent rests that conventional rest grouping writes as fewer rests.")
+    }
+
+    fn default_level(&self) -> Level {
+        Level::Off
+    }
+
+    fn fixable(&self) -> bool {
+        true
+    }
+
+    fn required_facts(&self) -> &'static [Fact] {
+        &[Fact::Rhythm, Fact::Meter]
+    }
+
+    fn messages(&self) -> &'static [MessageTemplate] {
+        &[RESTS_COMBINE]
+    }
+
+    fn validate_options(&self, options: &Value) -> Result<(), String> {
+        validate_typed::<RestGroupingOptions>(options)?;
+        validate_groups(options)
+    }
+
+    fn check(&self, score: &Score, config: &Config) -> RuleResult {
+        let mut result = RuleResult::default();
+        for part in &score.parts {
+            if config.level(REST_GROUPING, Some(&part.id), self.default_level()) == Level::Off {
+                continue;
+            }
+            let options: RestGroupingOptions = config.options(REST_GROUPING, Some(&part.id));
+            let strong: MidBarOptions = config.options(MID_BAR, Some(&part.id));
+            let check_strong = config.level(MID_BAR, Some(&part.id), Level::Off) != Level::Off;
+            let mut groups = strong.meter_groups.clone();
+            groups.extend(options.meter_groups);
+            for measure in &part.measures {
+                let Some(meter) = &measure.meter else {
+                    result
+                        .skipped
+                        .push(format!("{}: some measures have no known meter", part.id));
+                    continue;
+                };
+                let strong_meter = grouped(meter, &strong.meter_groups);
+                let meter = &grouped(meter, &groups);
+                if !valid(meter) {
+                    result.skipped.push(format!(
+                        "{}: meter {}/{} has an unusable beat grouping",
+                        part.id, meter.count, meter.unit
+                    ));
+                    continue;
+                }
+                result.examined += 1;
+                if measure
+                    .events
+                    .iter()
+                    .any(|event| event.kind == EventKind::Rest && event.in_tuplet)
+                {
+                    result.skipped.push(format!(
+                        "{}: rests inside tuplets are not combined",
+                        part.id
+                    ));
+                }
+                for run in rest_runs(&measure.events) {
+                    let start = run[0].start;
+                    let last = run[run.len() - 1];
+                    let end = last.start + last.duration;
+                    if start < Time::from_integer(0) || end > meter.length() {
+                        continue;
+                    }
+                    let whole_bar = start == Time::from_integer(0) && end == meter.length();
+                    let conventional = if whole_bar {
+                        vec![meter.length()]
+                    } else {
+                        rest_grouping::rests(meter, start, end - start)
+                    };
+                    if conventional.len() >= run.len()
+                        || (!whole_bar
+                            && check_strong
+                            && !rest_grouping::preserves_grouping(
+                                &strong_meter,
+                                start,
+                                &conventional,
+                            ))
+                    {
+                        continue;
+                    }
+                    let description = if whole_bar {
+                        "Write a whole-measure rest".to_owned()
+                    } else if let [value] = conventional.as_slice() {
+                        let name = rest_grouping::name(*value);
+                        let article = if name.starts_with('e') { "an" } else { "a" };
+                        format!("Write {article} {name} rest")
+                    } else {
+                        let written = conventional
+                            .iter()
+                            .map(|rest| rest_grouping::name(*rest))
+                            .collect::<Vec<_>>()
+                            .join(" + ");
+                        format!("Write {written} rests")
+                    };
+                    let mut finding = Finding::from_fixed_template(
+                        REST_GROUPING,
+                        "readability",
+                        &RESTS_COMBINE,
+                        run[0].location.clone(),
+                    );
+                    finding.related_locations = run[1..]
+                        .iter()
+                        .map(|event| event.location.clone())
+                        .collect();
+                    finding
+                        .assumptions
+                        .push("conventional rest grouping; a house style may differ".to_owned());
+                    let edit = RegroupRests {
+                        rests: run.iter().map(|event| event.location.clone()).collect(),
+                        durations: conventional,
+                        whole_measure: whole_bar,
+                        meter: meter.clone(),
+                    };
+                    let fix = edit.validate(measure).is_ok();
+                    finding.suggestion = Some(Suggestion {
+                        description,
+                        edit: fix.then_some(SemanticEdit::RegroupRests(edit)),
+                    });
+                    result.findings.push(finding);
+                }
+            }
+        }
+        result
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -505,6 +690,94 @@ mod tests {
         let bad = r#"{"rules": {"rhythm/strong-boundary": {"options": {"meterGroups": {"5/8": [3, 3]}}}}}"#;
         let config: Config = serde_json::from_str(bad).unwrap();
         assert!(analyze(&score(vec![part("p", vec![five()])]), &config).is_err());
+    }
+
+    fn combined(config: &str, measure: Measure) -> Vec<(String, String)> {
+        let config: Config = serde_json::from_str(config).unwrap();
+        analyze(&score(vec![part("p", vec![measure])]), &config)
+            .unwrap()
+            .findings
+            .into_iter()
+            .filter(|f| f.rule_id == REST_GROUPING)
+            .map(|f| (f.location.selector, f.suggestion.unwrap().description))
+            .collect()
+    }
+
+    #[test]
+    fn adjacent_rests_combine_only_within_conventional_grouping() {
+        let on = r#"{"rules": {"rhythm/rest-grouping": "info"}}"#;
+        // Two quarter rests on beats 1 and 2 of 4/4 are a half rest.
+        let half = bar((4, 4), &[(0, 2, false), (2, 2, false), (4, 4, true)]);
+        assert_eq!(
+            combined(on, half),
+            [("e0".to_owned(), "Write a half rest".to_owned())]
+        );
+        // Quarter rests on beats 2 and 3 straddle the half bar, so they stay.
+        let middle = bar(
+            (4, 4),
+            &[(0, 2, true), (2, 2, false), (4, 2, false), (6, 2, true)],
+        );
+        assert!(combined(on, middle).is_empty());
+        // 3/4 never uses a half rest on beat 2.
+        let three = bar((3, 4), &[(0, 2, true), (2, 2, false), (4, 2, false)]);
+        assert!(combined(on, three).is_empty());
+        // Simple time keeps quarter + eighth rather than a dotted quarter rest.
+        let dotted = bar(
+            (4, 4),
+            &[(0, 2, false), (2, 1, false), (3, 1, true), (4, 4, true)],
+        );
+        assert!(combined(on, dotted).is_empty());
+        // Two eighth rests on a beat are a quarter rest; three become two rests.
+        let eighths = bar(
+            (4, 4),
+            &[
+                (0, 1, false),
+                (1, 1, false),
+                (2, 1, false),
+                (3, 1, true),
+                (4, 4, true),
+            ],
+        );
+        assert_eq!(
+            combined(on, eighths),
+            [("e0".to_owned(), "Write quarter + eighth rests".to_owned())]
+        );
+        // Compound time allows a dotted quarter rest on the beat.
+        let six = bar((6, 8), &[(0, 1, false), (1, 2, false), (3, 3, true)]);
+        assert_eq!(
+            combined(on, six),
+            [("e0".to_owned(), "Write a dotted quarter rest".to_owned())]
+        );
+        // A silent bar becomes a whole-measure rest.
+        let silent = bar((4, 4), &[(0, 4, false), (4, 4, false)]);
+        assert_eq!(
+            combined(on, silent),
+            [("e0".to_owned(), "Write a whole-measure rest".to_owned())]
+        );
+    }
+
+    #[test]
+    fn rest_runs_stay_in_one_voice_and_respect_meter_groups() {
+        let on = r#"{"rules": {"rhythm/rest-grouping": "info"}}"#;
+        let mut split = bar((4, 4), &[(0, 2, false), (2, 2, false), (4, 4, true)]);
+        split.events[1].voice = "2".to_owned();
+        assert!(combined(on, split).is_empty());
+        let mut hidden = bar((4, 4), &[(0, 2, false), (2, 2, false), (4, 4, true)]);
+        hidden.events[1].visible = Some(false);
+        assert!(combined(on, hidden).is_empty());
+        let mut tuplet = bar((4, 4), &[(0, 2, false), (2, 2, false), (4, 4, true)]);
+        tuplet.events[1].in_tuplet = true;
+        assert!(combined(on, tuplet).is_empty());
+        // With every beat primary, quarter rests on beats 1 and 2 stay separate.
+        let grouped = r#"{"rules": {"rhythm/rest-grouping": {"level": "info",
+            "options": {"meterGroups": {"4/4": [1, 1, 1, 1]}}}}}"#;
+        let half = || bar((4, 4), &[(0, 2, false), (2, 2, false), (4, 4, true)]);
+        assert!(combined(grouped, half()).is_empty());
+        let inherited = r#"{"rules":{
+            "rhythm/strong-boundary":{"level":"info","options":{"meterGroups":{"4/4":[1,1,1,1]}}},
+            "rhythm/rest-grouping":"info"
+        }}"#;
+        assert!(combined(inherited, half()).is_empty());
     }
 
     #[test]

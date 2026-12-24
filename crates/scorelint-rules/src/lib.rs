@@ -20,7 +20,7 @@ pub use blank_measures::BlankMeasureRule;
 pub use clefs::ClefRule;
 pub use instrument::{TransposedKeyRule, TranspositionRule};
 pub use range::RangeRule;
-pub use rhythm::{BeamRule, MidBarRule};
+pub use rhythm::{BeamRule, MidBarRule, RestGroupingRule};
 pub use slurs::SlurTieInteractionRule;
 pub use spelling::{ChromaticRule, ChurnRule, MelodicIntervalRule};
 pub use stops::StringStopsRule;
@@ -39,6 +39,7 @@ pub fn builtin_rules() -> Vec<Box<dyn Rule>> {
         Box::new(TromboneGlissRule),
         Box::new(MidBarRule),
         Box::new(BeamRule),
+        Box::new(RestGroupingRule),
         Box::new(TiePitchRule),
         Box::new(SlurTieInteractionRule),
         Box::new(ChromaticRule),

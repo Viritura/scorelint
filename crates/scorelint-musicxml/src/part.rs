@@ -359,26 +359,38 @@ fn pitch(
     Ok(((!state.unknown_written).then_some(written), sounding))
 }
 
+const NOTE_TYPES: [(&str, i64, i64); 14] = [
+    ("maxima", 8, 1),
+    ("long", 4, 1),
+    ("breve", 2, 1),
+    ("whole", 1, 1),
+    ("half", 1, 2),
+    ("quarter", 1, 4),
+    ("eighth", 1, 8),
+    ("16th", 1, 16),
+    ("32nd", 1, 32),
+    ("64th", 1, 64),
+    ("128th", 1, 128),
+    ("256th", 1, 256),
+    ("512th", 1, 512),
+    ("1024th", 1, 1024),
+];
+
+pub(crate) fn note_type(base: Time) -> Option<&'static str> {
+    NOTE_TYPES
+        .iter()
+        .find_map(|&(name, n, d)| (base == Time::new(n, d)).then_some(name))
+}
+
 fn notated_duration(node: Node<'_, '_>) -> Result<Option<Time>> {
     let Some(kind) = optional_text(node, "type")? else {
         return Ok(None);
     };
-    let base = match kind.as_str() {
-        "maxima" => Time::from_integer(8),
-        "long" => Time::from_integer(4),
-        "breve" => Time::from_integer(2),
-        "whole" => Time::from_integer(1),
-        "half" => Time::new(1, 2),
-        "quarter" => Time::new(1, 4),
-        "eighth" => Time::new(1, 8),
-        "16th" => Time::new(1, 16),
-        "32nd" => Time::new(1, 32),
-        "64th" => Time::new(1, 64),
-        "128th" => Time::new(1, 128),
-        "256th" => Time::new(1, 256),
-        "512th" => Time::new(1, 512),
-        "1024th" => Time::new(1, 1024),
-        _ => return Ok(None),
+    let Some(base) = NOTE_TYPES
+        .iter()
+        .find_map(|&(name, n, d)| (kind == name).then(|| Time::new(n, d)))
+    else {
+        return Ok(None);
     };
     let dots = children(node, "dot").count();
     if dots > 5 {

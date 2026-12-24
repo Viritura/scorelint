@@ -4,7 +4,128 @@
 //! simple meters use undotted rests aligned to their own value, so a half
 //! rest never starts on beat 2 of 4/4 or 3/4.
 
-use scorelint_core::model::{Meter, Time};
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{single_note_value, Event, EventKind, Measure, Meter, SourceLocation, Time};
+
+/// A duration-preserving replacement for a run of rests.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegroupRests {
+    pub rests: Vec<SourceLocation>,
+    pub durations: Vec<Time>,
+    pub whole_measure: bool,
+    /// Effective meter, including configured groups when the source has none.
+    pub meter: Meter,
+}
+
+impl RegroupRests {
+    /// Re-check the musical target and requested grouping before writing.
+    pub fn validate<'a>(&self, measure: &'a Measure) -> Result<&'a Event, &'static str> {
+        let meter = &self.meter;
+        if measure.meter.as_ref().is_none_or(|current| {
+            current.count != meter.count
+                || current.unit != meter.unit
+                || (!current.groups.is_empty() && current.groups != meter.groups)
+        }) || meter.count == 0
+            || meter.unit == 0
+            || (!meter.groups.is_empty()
+                && (meter.groups.contains(&0)
+                    || meter
+                        .groups
+                        .iter()
+                        .copied()
+                        .try_fold(0_u32, u32::checked_add)
+                        != Some(meter.count)))
+        {
+            return Err("the measure no longer has the proposed meter or grouping");
+        }
+        if self.durations.is_empty() || self.durations.len() >= self.rests.len() {
+            return Err("the replacement must use fewer rests");
+        }
+        let selectors: BTreeSet<_> = self.rests.iter().map(|at| at.selector.as_str()).collect();
+        let mut found = measure
+            .events
+            .iter()
+            .filter(|event| selectors.contains(event.location.selector.as_str()))
+            .collect::<Vec<_>>();
+        found.sort_by_key(|event| event.start);
+        let Some(first) = found.first().copied() else {
+            return Err("the rests could not be located in the measure");
+        };
+        let start = first.start;
+        let mut end = start;
+        if found.len() != self.rests.len() {
+            return Err("the rests could not be located in the measure");
+        }
+        for (event, at) in found.into_iter().zip(&self.rests) {
+            if !combinable_rest(event)
+                || event.staff != first.staff
+                || event.voice != first.voice
+                || event.start != end
+                || event.location.selector != at.selector
+                || at
+                    .element_id
+                    .as_ref()
+                    .is_some_and(|id| event.id.as_ref() != Some(id))
+                || at.offset.is_some_and(|offset| offset != event.start)
+                || at.staff.is_some_and(|staff| staff != event.staff)
+                || at.voice.as_ref().is_some_and(|voice| *voice != event.voice)
+            {
+                return Err("the targets are no longer adjacent ordinary rests in one voice");
+            }
+            end += event.duration;
+        }
+        if start < Time::from_integer(0) || end > meter.length() {
+            return Err("the rests extend outside the measure");
+        }
+        if measure.events.iter().any(|event| {
+            event.staff == first.staff
+                && event.voice == first.voice
+                && !selectors.contains(event.location.selector.as_str())
+                && (self.whole_measure
+                    || (event.start < end
+                        && (event.start >= start || event.start + event.duration > start)))
+        }) {
+            return Err("other events in the voice overlap the replacement");
+        }
+        let valid = if self.whole_measure {
+            start == Time::from_integer(0)
+                && end == meter.length()
+                && self.durations == [meter.length()]
+        } else {
+            self.durations == rests(meter, start, end - start)
+                && preserves_grouping(meter, start, &self.durations)
+        };
+        if !valid {
+            return Err("the replacement no longer fits the duration and grouping of the rests");
+        }
+        Ok(first)
+    }
+
+    /// Whether a rewritten event is one of the proposed rests in the
+    /// expected voice and position.
+    pub fn matches_piece(
+        &self,
+        piece: &Event,
+        original: &Event,
+        start: Time,
+        duration: Time,
+    ) -> bool {
+        piece.kind == EventKind::Rest
+            && piece.rhythm_known
+            && !piece.grace
+            && !piece.in_tuplet
+            && piece.visible != Some(false)
+            && piece.full_measure_rest == self.whole_measure
+            && piece.staff == original.staff
+            && piece.voice == original.voice
+            && piece.start == start
+            && piece.duration == duration
+    }
+}
 
 /// Longest note value, a duplex maxima, in whole notes.
 const LONGEST: i64 = 16;
@@ -16,7 +137,7 @@ fn bases() -> impl Iterator<Item = Time> {
 }
 
 /// The conventional rests for `duration` of silence starting at `start`.
-pub(super) fn rests(meter: &Meter, start: Time, duration: Time) -> Vec<Time> {
+pub fn rests(meter: &Meter, start: Time, duration: Time) -> Vec<Time> {
     let beats = meter.beat_boundaries();
     let primary = meter.primary_boundaries();
     let dotted = meter.is_compound();
@@ -86,7 +207,7 @@ fn aligned_rests(span: Time, start: Time, pieces: &mut Vec<Time>) {
 
 /// A note value name such as `dotted quarter`, or the fraction of a whole
 /// note when it has no conventional name.
-pub(super) fn name(value: Time) -> String {
+pub fn name(value: Time) -> String {
     const NAMES: [&str; 17] = [
         "duplex maxima",
         "maxima",
@@ -119,6 +240,27 @@ pub(super) fn name(value: Time) -> String {
         }
     }
     format!("{value} of a whole note")
+}
+
+/// Whether this event can be included in a regrouping of ordinary rests.
+pub fn combinable_rest(event: &Event) -> bool {
+    event.kind == EventKind::Rest
+        && event.duration > Time::from_integer(0)
+        && event.rhythm_known
+        && !event.in_tuplet
+        && !event.grace
+        && !event.full_measure_rest
+        && event.visible != Some(false)
+        && event.notes.is_empty()
+}
+
+/// Whether each written value can stand on its own without hiding a beat.
+pub fn preserves_grouping(meter: &Meter, mut start: Time, values: &[Time]) -> bool {
+    values.iter().all(|&value| {
+        let valid = single_note_value(value).is_some() && rests(meter, start, value) == [value];
+        start += value;
+        valid
+    })
 }
 
 #[cfg(test)]

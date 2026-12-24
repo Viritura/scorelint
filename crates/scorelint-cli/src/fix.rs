@@ -15,6 +15,7 @@ use crate::{analyze, parse, text, Analysis};
 fn action(edit: &SemanticEdit) -> &'static str {
     match edit {
         SemanticEdit::FillMeasureRests { .. } => "add a whole-measure rest",
+        SemanticEdit::RegroupRests(_) => "combine the rests",
         SemanticEdit::Respell { .. } => "respell the note",
         SemanticEdit::MoveSlurEnd { .. } => "move the slur end",
         SemanticEdit::SplitEvent { .. } => "split the note value at the beat",

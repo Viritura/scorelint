@@ -31,8 +31,9 @@ Leave checks off by default when published practice has no consistent baseline.
 The prototype emits findings and semantic suggestions. Rules never write;
 `scorelint fix` hands proposals to a format writer, which re-checks each target
 against the current source and applies only what it can do safely. Writers
-exist for MNX (`fillMeasureRests`, `respell`, and `moveSlurEnd`) and
-uncompressed MusicXML (`fillMeasureRests` and `respell`). Automatic fixes are not promised by
+exist for MNX (`fillMeasureRests`, `regroupRests`, `respell`, `moveSlurEnd`,
+`splitEvent`, and `splitBeam`) and uncompressed MusicXML (`fillMeasureRests`,
+`regroupRests`, and `respell`). Automatic fixes are not promised by
 the mode or priority. A fix must preserve the intended music and be safe for
 the source format.
 
@@ -158,7 +159,7 @@ sequence-order assumption enables these checks for MNX with partial coverage.
 | --- | --- | --- | --- | --- |
 | `rhythm/strong-boundary` | A written note or rest crosses a configured strong beat; syncopation or other grouping may be intentional | METER, DUR | suggestion | prototype with `meterGroups` and `allowSyncopation` |
 | `rhythm/beam-boundary` | An explicit beam crosses a configured beat group; intentional beam overrides are allowed | METER, BEAM | suggestion | prototype with `meterGroups` |
-| `rhythm/rest-grouping` | A notated rest obscures beat structure under the selected grouping convention | METER, DUR | suggestion | P1 |
+| `rhythm/rest-grouping` | Adjacent rests in one voice that the selected grouping convention writes with fewer rests; splitting a rest that obscures the beat is covered by `rhythm/strong-boundary` | METER, DUR, VOICE | suggestion | implemented with `meterGroups`; fixes for MNX and MusicXML |
 | `rhythm/compound-grouping` | Written durations or beams conflict with a selected grouping, such as 3+3 in 6/8 | METER, DUR, BEAM | suggestion | P1 |
 | `rhythm/voice-fill` | Check measure completeness only where the source and measure explicitly require a fully represented voice; allow pickups, implicit rests, and other valid omissions | METER, DUR, VOICE | check | P2 |
 | `rhythm/full-measure-rest` | Suggest a whole-bar rest form where the selected notation convention requires one | METER, DUR | suggestion | P2 |
@@ -274,7 +275,7 @@ unintended patterns with low noise. Each rule's cases are specified in
 | --- | --- | --- |
 | Structure | `rhythm/tie-pitch` | check |
 | Instrument | `orchestral/clef`, `instrument/transposition`, `instrument/transposed-key`, `orchestral/range` | check |
-| Notation | `rhythm/strong-boundary`, `rhythm/beam-boundary` | suggestion |
+| Notation | `rhythm/strong-boundary`, `rhythm/beam-boundary`, `rhythm/rest-grouping` | suggestion |
 | Spelling | `spelling/melodic-interval`, `spelling/chromatic-direction`, `spelling/accidental-churn` | suggestion |
 | Voices | `voice/secondary-without-primary`, `voice/empty-voice`, `voice/stray-rest` | suggestion |
 

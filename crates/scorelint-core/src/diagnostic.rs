@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Ignore, Level};
 use crate::model::{Limitation, SourceLocation, Time};
 use crate::pitch::Pitch;
+use crate::rest_grouping::RegroupRests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -197,6 +198,7 @@ pub fn corroborate(findings: &mut [Finding]) {
         } => Some((location.selector.clone(), written.to_string())),
         SemanticEdit::MoveSlurEnd { .. }
         | SemanticEdit::FillMeasureRests { .. }
+        | SemanticEdit::RegroupRests(_)
         | SemanticEdit::SplitEvent { .. }
         | SemanticEdit::SplitBeam { .. } => None,
     };
@@ -277,6 +279,8 @@ pub enum SemanticEdit {
         staff: u32,
         measures: Vec<SourceLocation>,
     },
+    /// Replace contiguous written rests with fewer rests in the same voice.
+    RegroupRests(RegroupRests),
     /// Proposal to split one event into consecutive events of `durations`,
     /// which sum to its duration: a rest into rests, or notes into notes
     /// tied across each split.
@@ -298,6 +302,7 @@ impl SemanticEdit {
     pub fn targets(&self) -> Vec<SourceLocation> {
         match self {
             Self::FillMeasureRests { measures, .. } => measures.clone(),
+            Self::RegroupRests(edit) => edit.rests.clone(),
             Self::Respell { location, .. }
             | Self::MoveSlurEnd { location, .. }
             | Self::SplitEvent { location, .. }
