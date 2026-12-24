@@ -9,12 +9,12 @@ description = "MNX adapter for Scorelint."
 [dependencies]
 num-rational.workspace = true
 num-traits.workspace = true
-scorelint-core = { version = "0.2.0", path = "../scorelint-core" }
+scorelint-core = { version = "0.2.1", path = "../scorelint-core" }
 serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-scorelint-rules = { version = "0.2.0", path = "../scorelint-rules" }
+scorelint-rules = { version = "0.2.1", path = "../scorelint-rules" }
 
 [lints]
 workspace = true

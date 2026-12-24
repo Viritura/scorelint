@@ -49,6 +49,12 @@ to append to an array. The patch is the difference between the source and the
 result of the format writer applying that one edit, so it carries the
 writer's re-checks.
 
+The source is read once. Each edit is then applied to, re-read from, and
+compared within only the measure it targets, so proposing takes time roughly
+proportional to the score's size plus the number of fixes. An edit that
+cannot be settled from its measure alone is applied to the whole document
+instead, with the same result.
+
 Every patch path lies inside one part measure, in its `beams` or in the
 `content` of a sequence it already has, so a host can commit each proposal as
 a measure edit. An edit that would add or remove a sequence, or change
