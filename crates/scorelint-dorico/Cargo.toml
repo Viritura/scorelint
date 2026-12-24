@@ -9,8 +9,8 @@ description = "Experimental read-only Dorico project adapter for Scorelint."
 [dependencies]
 num-rational.workspace = true
 num-traits.workspace = true
-scorelint-core = { version = "0.2.1", path = "../scorelint-core" }
-scorelint-zip = { version = "0.2.1", path = "../scorelint-zip" }
+scorelint-core = { version = "0.2.2", path = "../scorelint-core" }
+scorelint-zip = { version = "0.2.2", path = "../scorelint-zip" }
 thiserror.workspace = true
 
 [lints]

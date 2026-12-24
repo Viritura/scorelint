@@ -589,16 +589,16 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT License (MIT)
 Used by:
-  scorelint-cli 0.2.1
-  scorelint-core 0.2.1
-  scorelint-dorico 0.2.1
-  scorelint-example-plugin 0.2.1
-  scorelint-mnx 0.2.1
-  scorelint-musescore 0.2.1
-  scorelint-musicxml 0.2.1
-  scorelint-rules 0.2.1
-  scorelint-wasm 0.2.1
-  scorelint-zip 0.2.1
+  scorelint-cli 0.2.2
+  scorelint-core 0.2.2
+  scorelint-dorico 0.2.2
+  scorelint-example-plugin 0.2.2
+  scorelint-mnx 0.2.2
+  scorelint-musescore 0.2.2
+  scorelint-musicxml 0.2.2
+  scorelint-rules 0.2.2
+  scorelint-wasm 0.2.2
+  scorelint-zip 0.2.2
   windows-link 0.2.1
   windows-sys 0.61.2
 
