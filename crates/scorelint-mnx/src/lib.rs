@@ -192,15 +192,27 @@ fn written_key(key: Option<i16>, transposition: Transposition) -> (Option<i16>, 
     (Some(fifths), Some(adjustment))
 }
 
+/// MNX section templates such as "Violins" share the generic `strings.group`
+/// sound, which names no instrument, so the part name is the better signal.
+fn specific(id: &str) -> Option<&str> {
+    (id != "strings.group").then_some(id)
+}
+
 fn instrument(part: &Value, path: &str) -> Result<Option<Instrument>> {
+    let explicit = |id: &str| {
+        specific(id).map(|id| Instrument {
+            sound_id: id.to_owned(),
+            source: InstrumentSource::Explicit,
+        })
+    };
+    let inferred = || -> Result<Option<Instrument>> {
+        Ok(optional_string(part, "name", path)?.and_then(infer_instrument))
+    };
     let extension = part.pointer("/_x/viritura");
     if let Some(extension) = extension {
         let extension_path = format!("{path}/_x/viritura");
         if let Some(id) = optional_string(extension, "instrumentId", &extension_path)? {
-            return Ok(Some(Instrument {
-                sound_id: id.to_owned(),
-                source: InstrumentSource::Explicit,
-            }));
+            return explicit(id).map_or_else(inferred, |found| Ok(Some(found)));
         }
         if let Some(initial) = optional_string(extension, "initialInstrument", &extension_path)? {
             let instruments = required(extension, "instruments", &extension_path)?;
@@ -215,13 +227,10 @@ fn instrument(part: &Value, path: &str) -> Result<Option<Instrument>> {
                 required(definition, "instrumentId", &extension_path)?,
                 &format!("{extension_path}/instruments/{initial}/instrumentId"),
             )?;
-            return Ok(Some(Instrument {
-                sound_id: id.to_owned(),
-                source: InstrumentSource::Explicit,
-            }));
+            return explicit(id).map_or_else(inferred, |found| Ok(Some(found)));
         }
     }
-    Ok(optional_string(part, "name", path)?.and_then(infer_instrument))
+    inferred()
 }
 
 fn part_location(path: &str, part_id: &str, source_id: Option<&str>) -> SourceLocation {

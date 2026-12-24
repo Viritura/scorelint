@@ -518,3 +518,62 @@ fn blank_measures_are_reported_except_on_staves_shared_by_parts() {
     assert_eq!(edit["staff"], 1);
     assert_eq!(edit["measures"][0]["selector"], "/parts/2/measures/1");
 }
+
+#[test]
+fn string_section_parts_are_identified_by_name() {
+    // Section templates share the generic `strings.group` sound, given either
+    // directly or through the initial instrument definition.
+    let part = |id: &str, name: &str, extension: &str| {
+        format!(
+            r#"{{"id":"{id}","name":"{name}","_x":{{"viritura":{extension}}},"measures":[{{"clefs":[{{"clef":{{"sign":"F","staffPosition":2}}}}],"sequences":[{{"content":[{{"duration":{{"base":"whole"}},"notes":[{{"pitch":{{"step":"C","octave":3}}}}]}}]}}]}}]}}"#
+        )
+    };
+    let group = r#"{"instrumentId":"strings.group"}"#;
+    let initial =
+        r#"{"initialInstrument":"i","instruments":{"i":{"instrumentId":"strings.group"}}}"#;
+    let parts = [
+        part("vn", "Violins", group),
+        part("va", "Violas", initial),
+        part("vc", "Violoncellos", group),
+        part("x", "Strings", group),
+        part("cb", "Basses", r#"{"instrumentId":"strings.contrabass"}"#),
+    ]
+    .join(",");
+    let input = format!(
+        r#"{{"mnx":{{"version":1}},"global":{{"measures":[{{"time":{{"count":4,"unit":4}}}}]}},"parts":[{parts}]}}"#
+    );
+    let score = scorelint_mnx::parse(&input).unwrap();
+    let sounds: Vec<_> = score
+        .parts
+        .iter()
+        .map(|part| {
+            part.instrument
+                .as_ref()
+                .map(|instrument| (instrument.sound_id.as_str(), instrument.source))
+        })
+        .collect();
+    use scorelint_core::model::InstrumentSource::{Explicit, InferredFromName as Inferred};
+    assert_eq!(
+        sounds,
+        [
+            Some(("strings.violin", Inferred)),
+            Some(("strings.viola", Inferred)),
+            Some(("strings.cello", Inferred)),
+            None,
+            Some(("strings.contrabass", Explicit)),
+        ]
+    );
+    let config: scorelint_core::Config = serde_json::from_str(
+        r#"{"extends":["scorelint:default"],"rules":{"orchestral/clef":"error"}}"#,
+    )
+    .unwrap();
+    let flagged: Vec<_> = scorelint_rules::analyze(&score, &config)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|finding| finding.rule_id == "orchestral/clef")
+        .filter_map(|finding| finding.location.part_id)
+        .collect();
+    // Bass clef is unusual for violins and violas, but not for cellos.
+    assert_eq!(flagged, ["vn", "va"]);
+}
